@@ -4,6 +4,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import pg from 'pg';
+import { createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 
 const { Pool } = pg;
@@ -17,6 +18,37 @@ app.set('trust proxy', 1);
 app.use(helmet());
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
 app.use(cors({ origin: allowedOrigins.length ? allowedOrigins : false, methods: ['GET','POST','PUT'], allowedHeaders: ['Authorization','Content-Type'] }));
+
+app.post('/api/webhooks/razorpay', express.raw({ type: 'application/json', limit: '1mb' }), async (req, res) => {
+  const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+  const signature = req.headers['x-razorpay-signature'];
+  const eventId = req.headers['x-razorpay-event-id'];
+  if (!secret) return res.status(503).json({ error: 'Razorpay webhook is not configured' });
+  const expected = createHmac('sha256', secret).update(req.body).digest('hex');
+  if (!validHexSignature(expected, signature)) return res.status(400).json({ error: 'Invalid webhook signature' });
+  try {
+    const payload = JSON.parse(req.body.toString('utf8'));
+    const eventType = String(payload.event || 'unknown');
+    if (!eventId) return res.status(400).json({ error: 'Webhook event ID missing' });
+    if (!['order.paid', 'payment.captured'].includes(eventType)) return res.status(200).json({ status: 'ignored' });
+    const payment = payload.payload?.payment?.entity;
+    if (!payment?.order_id || !payment?.id || payment.status !== 'captured') {
+      return res.status(200).json({ status: 'not_captured' });
+    }
+    const result = await settleRazorpayPayment({
+      orderId: payment.order_id,
+      paymentId: payment.id,
+      amountMinor: payment.amount,
+      eventId,
+      eventType
+    });
+    return res.status(200).json(result);
+  } catch (error) {
+    console.error('Razorpay webhook processing failed:', error?.message || 'unknown error');
+    return res.status(500).json({ error: 'Webhook processing failed' });
+  }
+});
+
 app.use(express.json({ limit: '32kb' }));
 app.use('/api/', rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false }));
 app.use('/api/auth/', rateLimit({ windowMs: 15 * 60_000, limit: 12, standardHeaders: 'draft-7', legacyHeaders: false }));
@@ -91,6 +123,60 @@ app.post('/api/auth/token', async (req,res) => {
     res.status(502).json({error:'Neon authentication service temporarily unavailable'});
   }
 });
+
+
+async function settleRazorpayPayment({ orderId, paymentId, amountMinor, eventId, eventType }) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if (eventId) {
+      const seen = await client.query(
+        'INSERT INTO payment_webhook_events(event_id,event_type) VALUES($1,$2) ON CONFLICT(event_id) DO NOTHING RETURNING event_id',
+        [eventId, eventType || 'unknown']
+      );
+      if (!seen.rowCount) { await client.query('COMMIT'); return { status: 'duplicate_event' }; }
+    }
+    const found = await client.query(
+      "SELECT * FROM payment_orders WHERE provider='razorpay' AND provider_order_id=$1 FOR UPDATE",
+      [orderId]
+    );
+    const order = found.rows[0];
+    if (!order) throw new Error('Payment order not found');
+    if (Number(order.amount_minor_units) !== Number(amountMinor)) throw new Error('Payment amount mismatch');
+    if (order.status === 'paid') {
+      if (order.provider_payment_id && order.provider_payment_id !== paymentId) throw new Error('Order already paid with another payment');
+      await client.query('COMMIT');
+      return { status: 'already_paid' };
+    }
+    if (order.provider_payment_id && order.provider_payment_id !== paymentId) throw new Error('Payment ID mismatch');
+    await client.query(
+      "UPDATE payment_orders SET status='paid',provider_payment_id=$1,verified_at=now() WHERE id=$2",
+      [paymentId, order.id]
+    );
+    await client.query(
+      'INSERT INTO wallets(user_id,coin_balance) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET coin_balance=wallets.coin_balance+EXCLUDED.coin_balance,updated_at=now()',
+      [order.user_id, order.coins_to_credit]
+    );
+    await client.query(
+      "INSERT INTO coin_transactions(user_id,amount,transaction_type,reference_id,idempotency_key,metadata) VALUES($1,$2,'purchase',$3,$4,$5::jsonb) ON CONFLICT(idempotency_key) DO NOTHING",
+      [order.user_id, order.coins_to_credit, order.id, 'razorpay:' + paymentId, JSON.stringify({ provider: 'razorpay', order_id: orderId, payment_id: paymentId, amount_minor_units: amountMinor })]
+    );
+    await client.query('COMMIT');
+    return { status: 'paid', coinsCredited: Number(order.coins_to_credit) };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+function validHexSignature(expected, received) {
+  if (typeof received !== 'string' || !/^[a-f0-9]{64}$/i.test(received)) return false;
+  const a = Buffer.from(expected, 'hex');
+  const b = Buffer.from(received, 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 app.get('/health', async (_req,res)=>{ try { await pool.query('SELECT 1'); res.json({service:'VOICE KING API',status:'online',database:'connected'}); } catch { res.status(503).json({service:'VOICE KING API',status:'degraded',database:'unavailable'}); } });
 app.post('/api/bootstrap/owner', auth, async (req,res) => {
@@ -327,6 +413,107 @@ app.get('/api/admin/audit-logs', auth, requireAppUser, await requirePermission('
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: 'Unable to load audit logs' });
+  }
+});
+
+
+app.get('/api/payments/coin-packs', auth, requireAppUser, async (_req, res) => {
+  try {
+    const result = await pool.query("SELECT value FROM pricing_settings WHERE setting_key='coin_packs' LIMIT 1");
+    const packs = Array.isArray(result.rows[0]?.value) ? result.rows[0].value : [];
+    res.set('Cache-Control', 'no-store').json({ packs: packs.filter(p => Number.isSafeInteger(Number(p.coins)) && Number.isSafeInteger(Number(p.price_inr)) && Number(p.coins) > 0 && Number(p.price_inr) > 0) });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Unable to load coin packs' });
+  }
+});
+
+app.post('/api/payments/razorpay/order', auth, requireAppUser, async (req, res) => {
+  const keyId = process.env.RAZORPAY_KEY_ID;
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (!keyId || !keySecret) return res.status(503).json({ error: 'Razorpay keys are not configured on the server' });
+  const coins = Number(req.body?.coins);
+  if (!Number.isSafeInteger(coins) || coins <= 0) return res.status(400).json({ error: 'Select a valid coin pack' });
+  try {
+    const configured = await pool.query("SELECT value FROM pricing_settings WHERE setting_key='coin_packs' LIMIT 1");
+    const packs = Array.isArray(configured.rows[0]?.value) ? configured.rows[0].value : [];
+    const pack = packs.find(p => Number(p.coins) === coins);
+    if (!pack || !Number.isSafeInteger(Number(pack.price_inr)) || Number(pack.price_inr) <= 0) {
+      return res.status(400).json({ error: 'Coin pack is unavailable' });
+    }
+    const amount = Number(pack.price_inr) * 100;
+    if (!Number.isSafeInteger(amount) || amount < 100) return res.status(400).json({ error: 'Invalid pack amount' });
+    const localId = randomUUID();
+    const receipt = 'vk_' + localId.replace(/-/g, '').slice(0, 20);
+    const authHeader = 'Basic ' + Buffer.from(keyId + ':' + keySecret).toString('base64');
+    const response = await fetch('https://api.razorpay.com/v1/orders', {
+      method: 'POST',
+      headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount, currency: 'INR', receipt, notes: { app: 'VOICE KING', user_id: req.appUser.id, local_order_id: localId } })
+    });
+    const providerOrder = await response.json().catch(() => ({}));
+    if (!response.ok || !providerOrder.id) {
+      console.error('Razorpay order creation failed:', providerOrder.error?.code || response.status);
+      return res.status(502).json({ error: 'Unable to create Razorpay order' });
+    }
+    await pool.query(
+      "INSERT INTO payment_orders(id,user_id,provider,provider_order_id,amount_minor_units,currency,coins_to_credit,status) VALUES($1,$2,'razorpay',$3,$4,'INR',$5,'created')",
+      [localId, req.appUser.id, providerOrder.id, amount, coins]
+    );
+    res.set('Cache-Control', 'no-store').status(201).json({
+      keyId, orderId: providerOrder.id, amount, currency: 'INR',
+      coins, name: 'VOICE KING', description: coins + ' coins'
+    });
+  } catch (error) {
+    console.error('Razorpay order creation failed:', error?.message || 'unknown error');
+    res.status(500).json({ error: 'Unable to start payment' });
+  }
+});
+
+app.post('/api/payments/razorpay/verify', auth, requireAppUser, async (req, res) => {
+  const keyId = process.env.RAZORPAY_KEY_ID;
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (!keyId || !keySecret) return res.status(503).json({ error: 'Razorpay keys are not configured on the server' });
+  const orderId = String(req.body?.razorpay_order_id || '');
+  const paymentId = String(req.body?.razorpay_payment_id || '');
+  const signature = String(req.body?.razorpay_signature || '');
+  if (!/^order_[A-Za-z0-9]+$/.test(orderId) || !/^pay_[A-Za-z0-9]+$/.test(paymentId) || !/^[a-f0-9]{64}$/i.test(signature)) {
+    return res.status(400).json({ error: 'Invalid payment response' });
+  }
+  try {
+    const local = await pool.query(
+      "SELECT id,amount_minor_units,status,provider_payment_id FROM payment_orders WHERE provider='razorpay' AND provider_order_id=$1 AND user_id=$2 LIMIT 1",
+      [orderId, req.appUser.id]
+    );
+    if (!local.rowCount) return res.status(404).json({ error: 'Payment order not found' });
+    const expected = createHmac('sha256', keySecret).update(orderId + '|' + paymentId).digest('hex');
+    if (!validHexSignature(expected, signature)) return res.status(400).json({ error: 'Payment signature verification failed' });
+    const authHeader = 'Basic ' + Buffer.from(keyId + ':' + keySecret).toString('base64');
+    const response = await fetch('https://api.razorpay.com/v1/payments/' + encodeURIComponent(paymentId), { headers: { Authorization: authHeader } });
+    const payment = await response.json().catch(() => ({}));
+    if (!response.ok || payment.order_id !== orderId || Number(payment.amount) !== Number(local.rows[0].amount_minor_units) || payment.currency !== 'INR' || payment.status !== 'captured') {
+      return res.status(409).json({ error: 'Payment is not captured or does not match this order' });
+    }
+    const result = await settleRazorpayPayment({ orderId, paymentId, amountMinor: payment.amount });
+    res.set('Cache-Control', 'no-store').json(result);
+  } catch (error) {
+    console.error('Razorpay verification failed:', error?.message || 'unknown error');
+    res.status(500).json({ error: 'Unable to verify payment' });
+  }
+});
+
+
+app.get('/api/admin/payments', auth, requireAppUser, await requirePermission('pricing.manage'), async (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+  try {
+    const result = await pool.query(
+      "SELECT id,user_id,provider,provider_order_id,provider_payment_id,amount_minor_units,currency,coins_to_credit,status,verified_at,created_at FROM payment_orders ORDER BY created_at DESC LIMIT $1",
+      [limit]
+    );
+    res.json({ payments: result.rows });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Unable to load payment history' });
   }
 });
 

@@ -6,6 +6,7 @@ export default function Layout() {
       <Stack.Screen name="index" />
       <Stack.Screen name="auth" />
       <Stack.Screen name="admin" />
+      <Stack.Screen name="wallet" />
     </Stack>
   );
 }

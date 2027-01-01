@@ -13,6 +13,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process
 const jwks = createRemoteJWKSet(new URL(process.env.NEON_AUTH_JWKS_URL));
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(helmet());
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
 app.use(cors({ origin: allowedOrigins.length ? allowedOrigins : false, methods: ['GET','POST','PUT'], allowedHeaders: ['Authorization','Content-Type'] }));

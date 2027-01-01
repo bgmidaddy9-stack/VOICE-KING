@@ -72,7 +72,7 @@ async function requireAppUser(req, res, next) {
 app.post('/api/auth/token', async (req,res) => {
   const email=String(req.body?.email||'').trim().toLowerCase();
   const password=String(req.body?.password||'');
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || password.length<8 || password.length>256)
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length<8 || password.length>256)
     return res.status(400).json({error:'Valid email and password required'});
   const authBase=process.env.NEON_AUTH_URL || 'https://ep-soft-meadow-br38jpnz.neonauth.c-6.ap-southeast-1.aws.neon.tech/voice_king/auth';
   try {
@@ -216,7 +216,7 @@ app.put('/api/owner/co-owners/:seat', auth, async (req,res) => {
   if (![1,2].includes(seat)) return res.status(400).json({error:'Seat must be 1 or 2'});
   const permissions = Array.isArray(req.body.permissions) ? [...new Set(req.body.permissions)] : [];
   const email = String(req.body.email || '').trim().toLowerCase();
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || permissions.some(p=>typeof p!=='string')) return res.status(400).json({error:'Valid registered user email and permission keys required'});
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || permissions.some(p=>typeof p!=='string')) return res.status(400).json({error:'Valid registered user email and permission keys required'});
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

@@ -93,6 +93,8 @@ async function requireAppUser(req, res, next) {
     }
     if (!user) return res.status(403).json({error:'Verified account required'});
     if (user.status !== 'active') return res.status(403).json({error:'Account is not active'});
+    const activeBan = await client.query(`SELECT reason,ends_at FROM user_bans WHERE user_id=$1 AND revoked_at IS NULL AND (ends_at IS NULL OR ends_at>now()) ORDER BY created_at DESC LIMIT 1`,[user.id]);
+    if (activeBan.rowCount) return res.status(403).json({error:'Account is banned',reason:activeBan.rows[0].reason,endsAt:activeBan.rows[0].ends_at});
     req.appUser = user;
     next();
   } catch (e) {
@@ -648,7 +650,69 @@ app.get('/api/admin/payments', auth, requireAppUser, await requirePermission('pr
   }
 });
 
+
+// Owner-only moderation: ban any registered account by ID/email for a chosen duration.
+app.get('/api/owner/moderation/users', auth, async (req,res) => {
+  const client=await pool.connect();
+  try {
+    const actor=await loadUser(client,req.identity);
+    if (!actor || actor.role_key!=='main_owner' || actor.status!=='active') return res.status(403).json({error:'Main Owner only'});
+    const q=String(req.query.q||'').trim().slice(0,120);
+    const users=await client.query(`SELECT u.id,u.email,u.status,u.created_at,
+      (SELECT json_build_object('reason',b.reason,'ends_at',b.ends_at) FROM user_bans b WHERE b.user_id=u.id AND b.revoked_at IS NULL AND (b.ends_at IS NULL OR b.ends_at>now()) ORDER BY b.created_at DESC LIMIT 1) AS active_ban
+      FROM app_users u WHERE ($1='' OR u.email ILIKE '%'||$1||'%' OR u.id::text=$1) ORDER BY u.created_at DESC LIMIT 30`,[q]);
+    res.set('Cache-Control','no-store').json({users:users.rows});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to search users'}); }
+  finally { client.release(); }
+});
+app.post('/api/owner/moderation/ban', auth, async (req,res) => {
+  const target=String(req.body?.user_id||'').trim();
+  const reason=String(req.body?.reason||'').trim().slice(0,500);
+  const days=req.body?.days===null?null:Number(req.body?.days);
+  if (!target || !reason || (days!==null && (!Number.isInteger(days)||days<1||days>3650))) return res.status(400).json({error:'User ID, reason and valid ban duration required'});
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const actor=await loadUser(client,req.identity);
+    if (!actor || actor.role_key!=='main_owner' || actor.status!=='active') { await client.query('ROLLBACK'); return res.status(403).json({error:'Main Owner only'}); }
+    const found=await client.query('SELECT id FROM app_users WHERE id::text=$1 OR lower(email)=lower($1) FOR UPDATE',[target]);
+    if (!found.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({error:'User not found'}); }
+    if (found.rows[0].id===actor.id) { await client.query('ROLLBACK'); return res.status(400).json({error:'You cannot ban your own Main Owner account'}); }
+    await client.query('UPDATE user_bans SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL',[found.rows[0].id]);
+    const created=await client.query(`INSERT INTO user_bans(user_id,banned_by,reason,ends_at) VALUES($1,$2,$3,CASE WHEN $4::int IS NULL THEN NULL ELSE now()+($4::text||' days')::interval END) RETURNING id,ends_at`,[found.rows[0].id,actor.id,reason,days]);
+    await client.query(`INSERT INTO admin_audit_logs(actor_user_id,action_key,target_type,target_id,details) VALUES($1,'user.banned','app_user',$2,$3::jsonb)`,[actor.id,found.rows[0].id,JSON.stringify({reason,days})]);
+    await client.query('COMMIT'); res.status(201).json({status:'banned',ban:created.rows[0]});
+  } catch(e) { await client.query('ROLLBACK').catch(()=>{}); console.error(e); res.status(500).json({error:'Unable to ban user'}); }
+  finally { client.release(); }
+});
+app.post('/api/owner/moderation/unban', auth, async (req,res) => {
+  const target=String(req.body?.user_id||'').trim();
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const actor=await loadUser(client,req.identity);
+    if (!actor || actor.role_key!=='main_owner' || actor.status!=='active') { await client.query('ROLLBACK'); return res.status(403).json({error:'Main Owner only'}); }
+    const found=await client.query('SELECT id FROM app_users WHERE id::text=$1 OR lower(email)=lower($1)',[target]);
+    if (!found.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({error:'User not found'}); }
+    await client.query('UPDATE user_bans SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL',[found.rows[0].id]);
+    await client.query(`INSERT INTO admin_audit_logs(actor_user_id,action_key,target_type,target_id,details) VALUES($1,'user.unbanned','app_user',$2,'{}'::jsonb)`,[actor.id,found.rows[0].id]);
+    await client.query('COMMIT'); res.json({status:'unbanned'});
+  } catch(e) { await client.query('ROLLBACK').catch(()=>{}); console.error(e); res.status(500).json({error:'Unable to unban user'}); }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT || 3000);
+pool.query(`CREATE TABLE IF NOT EXISTS public.user_bans (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES public.app_users(id) ON DELETE CASCADE,
+  banned_by uuid NOT NULL REFERENCES public.app_users(id),
+  reason text NOT NULL,
+  starts_at timestamptz NOT NULL DEFAULT now(),
+  ends_at timestamptz,
+  revoked_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_user_bans_active ON public.user_bans(user_id, ends_at) WHERE revoked_at IS NULL;`).then(()=>console.log('Moderation schema ready')).catch(e=>{console.error('Moderation schema init failed:',e.message);process.exit(1);});
 const server=app.listen(port, '0.0.0.0', ()=>console.log(`VOICE KING API listening on ${port}`));
 process.on('SIGTERM',()=>server.close(()=>pool.end()));
 process.on('SIGINT',()=>server.close(()=>pool.end()));

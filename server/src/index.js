@@ -453,7 +453,7 @@ app.post('/api/payments/razorpay/order', auth, requireAppUser, async (req, res) 
     });
     const providerOrder = await response.json().catch(() => ({}));
     if (!response.ok || !providerOrder.id) {
-      console.error('Razorpay order creation failed:', providerOrder.error?.code || response.status);
+      console.error('Razorpay order creation failed:', JSON.stringify({ httpStatus: response.status, code: providerOrder.error?.code || null, description: providerOrder.error?.description || null, field: providerOrder.error?.field || null, reason: providerOrder.error?.reason || null }));
       return res.status(502).json({ error: 'Unable to create Razorpay order' });
     }
     await pool.query(

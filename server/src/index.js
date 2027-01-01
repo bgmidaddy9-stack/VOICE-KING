@@ -68,6 +68,29 @@ async function requireAppUser(req, res, next) {
   } finally { client.release(); }
 }
 
+app.post('/api/auth/token', async (req,res) => {
+  const email=String(req.body?.email||'').trim().toLowerCase();
+  const password=String(req.body?.password||'');
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || password.length<8 || password.length>256)
+    return res.status(400).json({error:'Valid email and password required'});
+  const authBase=process.env.NEON_AUTH_URL || 'https://ep-soft-meadow-br38jpnz.neonauth.c-6.ap-southeast-1.aws.neon.tech/voice_king/auth';
+  try {
+    const login=await fetch(authBase+'/sign-in/email',{method:'POST',headers:{'Content-Type':'application/json','Origin':'https://voiceking.app'},body:JSON.stringify({email,password})});
+    const loginData=await login.json().catch(()=>({}));
+    if (!login.ok) return res.status(login.status===401?401:400).json({error:loginData.message||loginData.error||'Neon sign-in failed'});
+    const setCookies=typeof login.headers.getSetCookie==='function' ? login.headers.getSetCookie() : [login.headers.get('set-cookie')||''];
+    const cookies=setCookies.map(v=>v.split(';')[0].trim()).filter(v=>v.includes('='));
+    if (!cookies.length) return res.status(502).json({error:'Neon sign-in did not return a session cookie'});
+    const tokenResponse=await fetch(authBase+'/token',{method:'POST',headers:{'Content-Type':'application/json','Origin':'https://voiceking.app','Cookie':cookies.join('; ')},body:'{}'});
+    const tokenData=await tokenResponse.json().catch(()=>({}));
+    if (!tokenResponse.ok || !tokenData.token) return res.status(502).json({error:tokenData.message||tokenData.error||'Neon session token exchange failed'});
+    res.set('Cache-Control','no-store').json({token:tokenData.token});
+  } catch (error) {
+    console.error('Neon auth exchange failed:',error?.message||'unknown error');
+    res.status(502).json({error:'Neon authentication service temporarily unavailable'});
+  }
+});
+
 app.get('/health', async (_req,res)=>{ try { await pool.query('SELECT 1'); res.json({service:'VOICE KING API',status:'online',database:'connected'}); } catch { res.status(503).json({service:'VOICE KING API',status:'degraded',database:'unavailable'}); } });
 app.post('/api/bootstrap/owner', auth, async (req,res) => {
   if (!req.identity.emailVerified || req.identity.email !== process.env.OWNER_BOOTSTRAP_EMAIL.toLowerCase()) return res.status(403).json({error:'Verified owner email required'});

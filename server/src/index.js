@@ -1,0 +1,247 @@
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import pg from 'pg';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+
+const { Pool } = pg;
+const required = ['DATABASE_URL', 'NEON_AUTH_JWKS_URL', 'OWNER_BOOTSTRAP_EMAIL'];
+for (const key of required) if (!process.env[key]) throw new Error(`Missing ${key}`);
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.PGSSL === 'disable' ? false : { rejectUnauthorized: true } });
+const jwks = createRemoteJWKSet(new URL(process.env.NEON_AUTH_JWKS_URL));
+const app = express();
+app.disable('x-powered-by');
+app.use(helmet());
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
+app.use(cors({ origin: allowedOrigins.length ? allowedOrigins : false, methods: ['GET','POST','PUT'], allowedHeaders: ['Authorization','Content-Type'] }));
+app.use(express.json({ limit: '32kb' }));
+app.use('/api/', rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false }));
+app.use('/api/auth/', rateLimit({ windowMs: 15 * 60_000, limit: 12, standardHeaders: 'draft-7', legacyHeaders: false }));
+
+async function auth(req, res, next) {
+  try {
+    const token = (req.headers.authorization || '').replace(/^Bearer\\s+/i, '');
+    if (!token) return res.status(401).json({ error: 'Bearer token required' });
+    const verifyOptions = {};
+    if (process.env.NEON_AUTH_ISSUER) verifyOptions.issuer = process.env.NEON_AUTH_ISSUER;
+    if (process.env.NEON_AUTH_AUDIENCE) verifyOptions.audience = process.env.NEON_AUTH_AUDIENCE;
+    const { payload } = await jwtVerify(token, jwks, verifyOptions);
+    if (!payload.sub) return res.status(401).json({ error: 'Invalid session subject' });
+    req.identity = { subject: String(payload.sub), email: String(payload.email || '').toLowerCase(), emailVerified: payload.email_verified === true || payload.emailVerified === true };
+    next();
+  } catch { res.status(401).json({ error: 'Invalid or expired session' }); }
+}
+
+async function loadUser(client, identity) {
+  const q = await client.query(`SELECT u.id,u.email,u.status,r.role_key,
+    CASE WHEN r.role_key='main_owner' THEN 2147483647 ELSE 0 END AS vip_level
+    FROM app_users u LEFT JOIN user_roles ur ON ur.user_id=u.id LEFT JOIN app_roles r ON r.id=ur.role_id
+    WHERE u.auth_provider='neon_auth' AND u.auth_subject=$1`, [identity.subject]);
+  return q.rows[0] || null;
+}
+
+async function requireAppUser(req, res, next) {
+  const client = await pool.connect();
+  try {
+    let user = await loadUser(client, req.identity);
+    if (!user && req.identity.emailVerified && req.identity.email) {
+      await client.query('BEGIN');
+      const created = await client.query(`INSERT INTO app_users(auth_provider,auth_subject,email,status)
+        VALUES ('neon_auth',$1,$2,'active') ON CONFLICT (auth_subject) DO UPDATE SET email=EXCLUDED.email,updated_at=now() RETURNING id`,
+        [req.identity.subject, req.identity.email]);
+      await client.query('INSERT INTO user_roles(user_id,role_id) VALUES ($1,4) ON CONFLICT DO NOTHING',[created.rows[0].id]);
+      await client.query('INSERT INTO user_profiles(user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING',[created.rows[0].id]);
+      await client.query('INSERT INTO wallets(user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING',[created.rows[0].id]);
+      await client.query('COMMIT');
+      user = await loadUser(client, req.identity);
+    }
+    if (!user) return res.status(403).json({error:'Verified account required'});
+    if (user.status !== 'active') return res.status(403).json({error:'Account is not active'});
+    req.appUser = user;
+    next();
+  } catch (e) {
+    await client.query('ROLLBACK').catch(()=>{});
+    console.error(e);
+    res.status(500).json({error:'Unable to provision app profile'});
+  } finally { client.release(); }
+}
+
+app.get('/health', async (_req,res)=>{ try { await pool.query('SELECT 1'); res.json({service:'VOICE KING API',status:'online',database:'connected'}); } catch { res.status(503).json({service:'VOICE KING API',status:'degraded',database:'unavailable'}); } });
+app.post('/api/bootstrap/owner', auth, async (req,res) => {
+  if (!req.identity.emailVerified || req.identity.email !== process.env.OWNER_BOOTSTRAP_EMAIL.toLowerCase()) return res.status(403).json({error:'Verified owner email required'});
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(9012027)');
+    const claim = await client.query('SELECT email,claimed_by FROM owner_bootstrap_claims WHERE email=$1 FOR UPDATE', [process.env.OWNER_BOOTSTRAP_EMAIL.toLowerCase()]);
+    if (!claim.rowCount || claim.rows[0].claimed_by) { await client.query('ROLLBACK'); return res.status(409).json({error:'Owner bootstrap already claimed or not configured'}); }
+    const user = await client.query(`INSERT INTO app_users(auth_provider,auth_subject,email,status)
+      VALUES ('neon_auth',$1,$2,'active') ON CONFLICT (auth_subject) DO UPDATE SET email=EXCLUDED.email, status='active', updated_at=now() RETURNING id`, [req.identity.subject, req.identity.email]);
+    await client.query("INSERT INTO user_roles(user_id,role_id) VALUES ($1,1) ON CONFLICT DO NOTHING", [user.rows[0].id]);
+    await client.query('INSERT INTO owner_entitlements(user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [user.rows[0].id]);
+    await client.query('UPDATE owner_bootstrap_claims SET claimed_by=$1,claimed_at=now() WHERE email=$2', [user.rows[0].id, req.identity.email]);
+    await client.query('COMMIT');
+    res.status(201).json({status:'owner_claimed',vip_level:'MAX'});
+  } catch (e) { await client.query('ROLLBACK'); console.error(e); res.status(500).json({error:'Owner bootstrap failed'}); }
+  finally { client.release(); }
+});
+
+app.get('/api/me', auth, requireAppUser, async (req,res) => {
+  const client = await pool.connect();
+  try {
+    const user = await loadUser(client, req.identity);
+    const grants = user.role_key === 'main_owner' ? ['*'] : (await client.query(`SELECT p.permission_key FROM user_roles ur JOIN app_roles r ON r.id=ur.role_id JOIN co_owner_seats s ON s.user_id=ur.user_id JOIN co_owner_permission_grants g ON g.seat_no=s.seat_no JOIN app_permissions p ON p.id=g.permission_id WHERE ur.user_id=$1 AND r.role_key='co_owner'`,[user.id])).rows.map(x=>x.permission_key);
+    const extra = await client.query(`SELECT p.display_name,p.avatar_url,p.bio,p.language_code,w.coin_balance
+      FROM user_profiles p JOIN wallets w ON w.user_id=p.user_id WHERE p.user_id=$1`,[user.id]);
+    res.json({id:user.id,email:user.email,role:user.role_key,vip_level:user.vip_level,permissions:grants,...(extra.rows[0]||{})});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to load profile'}); }
+  finally { client.release(); }
+});
+
+// Public room discovery and creation. Voice transport is provisioned separately.
+app.get('/api/rooms', auth, requireAppUser, async (_req,res) => {
+  try {
+    const result = await pool.query(`SELECT r.id,r.title,r.description,r.visibility,r.entry_fee_coins,r.max_participants,r.status,
+      p.display_name AS host_name,COUNT(m.user_id)::int AS participant_count
+      FROM rooms r JOIN user_profiles p ON p.user_id=r.owner_user_id
+      LEFT JOIN room_members m ON m.room_id=r.id AND m.left_at IS NULL
+      WHERE r.status='live' AND r.visibility='public'
+      GROUP BY r.id,p.display_name ORDER BY participant_count DESC,r.created_at DESC LIMIT 50`);
+    res.json({rooms:result.rows});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to load rooms'}); }
+});
+
+app.post('/api/rooms', auth, requireAppUser, async (req,res) => {
+  const title=String(req.body.title||'').trim();
+  const description=String(req.body.description||'').trim().slice(0,500);
+  const visibility=req.body.visibility==='private'?'private':'public';
+  const max=Number(req.body.maxParticipants||12);
+  const fee=Number(req.body.entryFeeCoins||0);
+  if (title.length<3 || title.length>60 || !Number.isInteger(max) || max<2 || max>12 || !Number.isSafeInteger(fee) || fee<0 || fee>1000000) return res.status(400).json({error:'Invalid room settings'});
+  try {
+    const created=await pool.query(`INSERT INTO rooms(owner_user_id,title,description,visibility,entry_fee_coins,max_participants)
+      VALUES($1,$2,$3,$4,$5,$6) RETURNING id,title,description,visibility,entry_fee_coins,max_participants,status,created_at`,
+      [req.appUser.id,title,description,visibility,fee,max]);
+    await pool.query(`INSERT INTO room_members(room_id,user_id,room_role) VALUES($1,$2,'host')`,[created.rows[0].id,req.appUser.id]);
+    res.status(201).json({room:created.rows[0]});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to create room'}); }
+});
+
+app.post('/api/rooms/:id/join', auth, requireAppUser, async (req,res) => {
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const room=(await client.query(`SELECT * FROM rooms WHERE id=$1 AND status='live' FOR UPDATE`,[req.params.id])).rows[0];
+    if (!room) { await client.query('ROLLBACK'); return res.status(404).json({error:'Room not found'}); }
+    if (room.visibility==='private' && room.owner_user_id!==req.appUser.id) { await client.query('ROLLBACK'); return res.status(403).json({error:'Private room invitation required'}); }
+    const count=await client.query('SELECT COUNT(*)::int AS n FROM room_members WHERE room_id=$1 AND left_at IS NULL',[room.id]);
+    if (count.rows[0].n>=room.max_participants) { await client.query('ROLLBACK'); return res.status(409).json({error:'Room is full'}); }
+    const existing=await client.query('SELECT 1 FROM room_members WHERE room_id=$1 AND user_id=$2 AND left_at IS NULL',[room.id,req.appUser.id]);
+    if (!existing.rowCount) await client.query(`INSERT INTO room_members(room_id,user_id,room_role) VALUES($1,$2,'participant')`,[room.id,req.appUser.id]);
+    await client.query('COMMIT');
+    res.json({status:'joined',roomId:room.id,voice:'not_configured'});
+  } catch(e) { await client.query('ROLLBACK'); console.error(e); res.status(500).json({error:'Unable to join room'}); }
+  finally { client.release(); }
+});
+
+app.get('/api/wallet', auth, requireAppUser, async (req,res) => {
+  try { const r=await pool.query('SELECT coin_balance FROM wallets WHERE user_id=$1',[req.appUser.id]); res.json({coinBalance:r.rows[0]?.coin_balance||0}); }
+  catch(e) { console.error(e); res.status(500).json({error:'Unable to load wallet'}); }
+});
+
+// Owner pricing controls: values remain JSON so the Owner can configure new products without schema changes.
+app.get('/api/owner/settings', auth, async (req,res) => {
+  const client=await pool.connect();
+  try {
+    const actor=await loadUser(client,req.identity);
+    if (!actor || actor.role_key!=='main_owner' || actor.status!=='active') return res.status(403).json({error:'Main Owner only'});
+    const [settings,gifts,plans]=await Promise.all([
+      client.query('SELECT setting_key,value,updated_at FROM pricing_settings ORDER BY setting_key'),
+      client.query('SELECT id,gift_key,name,image_url,coin_price,is_active,sort_order FROM gifts ORDER BY sort_order,name'),
+      client.query('SELECT id,plan_key,name,price_minor_units,currency,duration_days,benefits,is_active FROM membership_plans ORDER BY price_minor_units')
+    ]);
+    res.json({settings:settings.rows,gifts:gifts.rows,membershipPlans:plans.rows});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to load owner settings'}); }
+  finally { client.release(); }
+});
+
+app.put('/api/owner/settings/:key', auth, async (req,res) => {
+  const key=String(req.params.key||'').trim();
+  if (!/^[a-z][a-z0-9_.-]{1,63}$/.test(key)) return res.status(400).json({error:'Invalid setting key'});
+  const value=req.body?.value;
+  if (value===undefined || JSON.stringify(value).length>4000) return res.status(400).json({error:'A JSON value up to 4KB is required'});
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const actor=await loadUser(client,req.identity);
+    if (!actor || actor.role_key!=='main_owner' || actor.status!=='active') { await client.query('ROLLBACK'); return res.status(403).json({error:'Main Owner only'}); }
+    await client.query(`INSERT INTO pricing_settings(setting_key,value,updated_by,updated_at) VALUES($1,$2::jsonb,$3,now())
+      ON CONFLICT(setting_key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=now()`,[key,JSON.stringify(value),actor.id]);
+    await client.query(`INSERT INTO admin_audit_logs(actor_user_id,action_key,target_type,target_id,details)
+      VALUES($1,'pricing.setting.updated','pricing_setting',$2,$3::jsonb)`,[actor.id,key,JSON.stringify({value})]);
+    await client.query('COMMIT'); res.json({status:'updated',key,value});
+  } catch(e) { await client.query('ROLLBACK'); console.error(e); res.status(500).json({error:'Unable to update setting'}); }
+  finally { client.release(); }
+});
+
+// Owner-only: assign an already registered app user to one of the two Co-Owner seats.
+app.put('/api/owner/co-owners/:seat', auth, async (req,res) => {
+  const seat = Number(req.params.seat);
+  if (![1,2].includes(seat)) return res.status(400).json({error:'Seat must be 1 or 2'});
+  const permissions = Array.isArray(req.body.permissions) ? [...new Set(req.body.permissions)] : [];
+  const email = String(req.body.email || '').trim().toLowerCase();
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || permissions.some(p=>typeof p!=='string')) return res.status(400).json({error:'Valid registered user email and permission keys required'});
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(9012028)');
+    const actor = await loadUser(client, req.identity);
+    if (!actor || actor.role_key !== 'main_owner' || actor.status !== 'active') { await client.query('ROLLBACK'); return res.status(403).json({error:'Main Owner only'}); }
+    const target = await client.query("SELECT id FROM app_users WHERE lower(email)=$1 AND status='active' FOR UPDATE',[email]);
+    if (!target.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({error:'User must register and verify email first'}); }
+    const targetId = target.rows[0].id;
+    if (targetId === actor.id) { await client.query('ROLLBACK'); return res.status(400).json({error:'Main Owner cannot occupy a Co-Owner seat'}); }
+    const ids = await client.query('SELECT id,permission_key FROM app_permissions WHERE permission_key=ANY($1::text[])',[permissions]);
+    if (ids.rowCount !== permissions.length) { await client.query('ROLLBACK'); return res.status(400).json({error:'Unknown permission key'}); }
+    const current = await client.query('SELECT seat_no,user_id FROM co_owner_seats WHERE seat_no IN (1,2) ORDER BY seat_no FOR UPDATE');
+    const previousSeat = current.rows.find(x => x.user_id === targetId);
+    if (previousSeat && Number(previousSeat.seat_no) !== seat) {
+      await client.query('DELETE FROM co_owner_permission_grants WHERE seat_no=$1',[previousSeat.seat_no]);
+      await client.query('UPDATE co_owner_seats SET user_id=NULL,granted_by=NULL,granted_at=NULL,revoked_at=now() WHERE seat_no=$1',[previousSeat.seat_no]);
+    }
+    const oldUser = current.rows.find(x => Number(x.seat_no) === seat)?.user_id;
+    if (oldUser && oldUser !== targetId) {
+      await client.query('DELETE FROM user_roles WHERE user_id=$1 AND role_id=2',[oldUser]);
+      await client.query("INSERT INTO admin_audit_logs(actor_user_id,action_key,target_type,target_id,details) VALUES ($1,'co_owner.seat.revoked','app_user',$2,$3::jsonb)",[actor.id,oldUser,JSON.stringify({seat})]);
+    }
+    await client.query('DELETE FROM co_owner_permission_grants WHERE seat_no=$1',[seat]);
+    await client.query('UPDATE co_owner_seats SET user_id=$1,granted_by=$2,granted_at=now(),revoked_at=NULL WHERE seat_no=$3',[targetId,actor.id,seat]);
+    await client.query('INSERT INTO user_roles(user_id,role_id,granted_by) VALUES ($1,2,$2) ON CONFLICT (user_id,role_id) DO UPDATE SET granted_by=EXCLUDED.granted_by',[targetId,actor.id]);
+    for (const p of ids.rows) await client.query('INSERT INTO co_owner_permission_grants(seat_no,permission_id,granted_by) VALUES ($1,$2,$3)',[seat,p.id,actor.id]);
+    await client.query("INSERT INTO admin_audit_logs(actor_user_id,action_key,target_type,target_id,details) VALUES ($1,'co_owner.permissions.updated','app_user',$2,$3::jsonb)",[actor.id,targetId,JSON.stringify({seat,permissions})]);
+    await client.query('COMMIT'); res.json({status:'updated',seat,permissions});
+  } catch(e) { await client.query('ROLLBACK'); console.error(e); res.status(500).json({error:'Permission update failed'}); }
+  finally { client.release(); }
+});
+
+app.get('/api/owner/co-owners', auth, async (req,res) => {
+  const client = await pool.connect();
+  try {
+    const actor = await loadUser(client, req.identity);
+    if (!actor || actor.role_key !== 'main_owner' || actor.status !== 'active') return res.status(403).json({error:'Main Owner only'});
+    const result = await client.query(`SELECT s.seat_no,u.email,COALESCE(array_agg(p.permission_key) FILTER (WHERE p.permission_key IS NOT NULL),'{}') AS permissions
+      FROM co_owner_seats s LEFT JOIN app_users u ON u.id=s.user_id
+      LEFT JOIN co_owner_permission_grants g ON g.seat_no=s.seat_no
+      LEFT JOIN app_permissions p ON p.id=g.permission_id
+      GROUP BY s.seat_no,u.email ORDER BY s.seat_no`);
+    res.json({seats:result.rows});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to load Co-Owner seats'}); }
+  finally { client.release(); }
+});
+
+const port = Number(process.env.PORT || 3000);
+const server=app.listen(port, '0.0.0.0', ()=>console.log(`VOICE KING API listening on ${port}`));
+process.on('SIGTERM',()=>server.close(()=>pool.end()));
+process.on('SIGINT',()=>server.close(()=>pool.end()));

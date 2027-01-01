@@ -73,7 +73,7 @@ app.post('/api/auth/token', async (req,res) => {
   const password=String(req.body?.password||'');
   if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || password.length<8 || password.length>256)
     return res.status(400).json({error:'Valid email and password required'});
-  const authBase=process.env.NEON_AUTH_URL || 'https://ep-soft-meadow-br38jpnz.neon.tech/voice_king/auth';
+  const authBase=process.env.NEON_AUTH_URL || 'https://ep-soft-meadow-br38jpnz.neonauth.c-6.ap-southeast-1.aws.neon.tech/voice_king/auth';
   try {
     const login=await fetch(authBase+'/sign-in/email',{method:'POST',headers:{'Content-Type':'application/json','Origin':'https://voiceking.app'},body:JSON.stringify({email,password})});
     const loginData=await login.json().catch(()=>({}));

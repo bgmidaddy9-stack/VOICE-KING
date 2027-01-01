@@ -3,11 +3,12 @@ name: VOICE KING Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, native-capacitor-auth]
     paths:
       - "app/**"
       - "assets/**"
       - "app.json"
+      - "capacitor.config.json"
       - "package.json"
       - "package-lock.json"
       - "eas.json"
@@ -19,7 +20,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,13 +28,14 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
+          cache: npm
 
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund
@@ -41,16 +43,22 @@ jobs:
       - name: Align Expo SDK dependencies
         run: npx expo install --fix
 
-      - name: Render launcher icon from selected Royal VK SVG
+      - name: Render launcher icon
         run: npx --yes sharp-cli -i assets/voice-king-royal-vk.svg -o assets/icon.png resize 512 512
 
-      - name: Check Expo project
+      - name: Validate Expo project
         run: npx expo-doctor
 
-      - name: Generate Android project
-        run: npx expo prebuild --platform android --clean
+      - name: Export web bundle for Capacitor
+        run: npx expo export --platform web
 
-      - name: Build APK with embedded JavaScript bundle
+      - name: Add Android platform
+        run: npx cap add android
+
+      - name: Sync native Capacitor plugins
+        run: npx cap sync android
+
+      - name: Build release APK
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
 

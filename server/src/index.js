@@ -241,6 +241,71 @@ app.get('/api/owner/co-owners', auth, async (req,res) => {
   finally { client.release(); }
 });
 
+
+/**
+ * Server-side authorization for delegated Co-Owner permissions.
+ * Main Owner has full access; Co-Owners must have an active seat and
+ * an explicit grant for each protected capability.
+ */
+async function requirePermission(permission) {
+  return async (req, res, next) => {
+    try {
+      if (!req.appUser || req.appUser.status !== 'active') {
+        return res.status(403).json({ error: 'Active app account required' });
+      }
+      if (req.appUser.role_key === 'main_owner') return next();
+      if (req.appUser.role_key !== 'co_owner') {
+        return res.status(403).json({ error: 'Permission denied' });
+      }
+      const granted = await pool.query(`
+        SELECT 1
+        FROM co_owner_seats s
+        JOIN co_owner_permission_grants g ON g.seat_no = s.seat_no
+        JOIN app_permissions p ON p.id = g.permission_id
+        WHERE s.user_id = $1 AND s.revoked_at IS NULL
+          AND p.permission_key = $2
+        LIMIT 1
+      `, [req.appUser.id, permission]);
+      if (!granted.rowCount) return res.status(403).json({ error: 'Missing permission', permission });
+      return next();
+    } catch (e) {
+      console.error(e);
+      return res.status(500).json({ error: 'Unable to verify permission' });
+    }
+  };
+}
+
+// Delegated administration endpoints. The permission check is performed
+// on every request using the current database grants (revocations apply immediately).
+app.get('/api/admin/users', auth, requireAppUser, await requirePermission('users.manage'), async (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+  try {
+    const result = await pool.query(
+      `SELECT id,email,status,created_at FROM app_users ORDER BY created_at DESC LIMIT $1`,
+      [limit]
+    );
+    res.json({ users: result.rows });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: 'Unable to load users' });
+  }
+});
+
+app.get('/api/admin/audit-logs', auth, requireAppUser, await requirePermission('audit.view'), async (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+  try {
+    const result = await pool.query(
+      `SELECT id,actor_user_id,action_key,target_type,target_id,details,created_at
+       FROM admin_audit_logs ORDER BY created_at DESC LIMIT $1`,
+      [limit]
+    );
+    res.json({ logs: result.rows });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: 'Unable to load audit logs' });
+  }
+});
+
 const port = Number(process.env.PORT || 3000);
 const server=app.listen(port, '0.0.0.0', ()=>console.log(`VOICE KING API listening on ${port}`));
 process.on('SIGTERM',()=>server.close(()=>pool.end()));

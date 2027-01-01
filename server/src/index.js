@@ -115,10 +115,17 @@ app.post('/api/auth/token', async (req,res) => {
     const setCookies=typeof login.headers.getSetCookie==='function' ? login.headers.getSetCookie() : [login.headers.get('set-cookie')||''];
     const cookies=setCookies.map(v=>v.split(';')[0].trim()).filter(v=>v.includes('='));
     if (!cookies.length) return res.status(502).json({error:'Neon sign-in did not return a session cookie'});
-    const tokenResponse=await fetch(authBase+'/token',{method:'GET',headers:{'Origin':'https://voiceking.app','Cookie':cookies.join('; ')}});
-    const tokenData=await tokenResponse.json().catch(()=>({}));
-    if (!tokenResponse.ok || !tokenData.token) return res.status(502).json({error:tokenData.message||tokenData.error||'Neon session token exchange failed'});
-    res.set('Cache-Control','no-store').json({token:tokenData.token});
+    // Neon Managed Better Auth exposes the session JWT on GET /get-session
+    // via the Set-Auth-Jwt response header. This works without enabling the
+    // separate Better Auth JWT plugin (/token).
+    const sessionResponse=await fetch(authBase+'/get-session',{method:'GET',headers:{'Origin':'https://voiceking.app','Cookie':cookies.join('; ')}});
+    const sessionData=await sessionResponse.json().catch(()=>({}));
+    const jwt=sessionResponse.headers.get('set-auth-jwt') || sessionData?.session?.token || sessionData?.token;
+    if (!sessionResponse.ok || !jwt) {
+      console.error('Neon session exchange rejected:',JSON.stringify({status:sessionResponse.status,hasCookie:true,hasJwtHeader:!!sessionResponse.headers.get('set-auth-jwt')}));
+      return res.status(502).json({error:'Neon session token exchange failed. Please try signing in again.'});
+    }
+    res.set('Cache-Control','no-store').json({token:jwt});
   } catch (error) {
     console.error('Neon auth exchange failed:',error?.message||'unknown error');
     res.status(502).json({error:'Neon authentication service temporarily unavailable'});

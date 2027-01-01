@@ -1,1 +1,23 @@
-{"expo":{"name":"VOICE KING","slug":"voice-king","scheme":"voiceking","version":"1.0.0","orientation":"portrait","userInterfaceStyle":"dark","newArchEnabled":true,"android":{"package":"com.voiceking.app","versionCode":1},"plugins":["expo-router"]}}
+{
+  "expo": {
+    "name": "VOICE KING",
+    "slug": "voice-king",
+    "scheme": "voiceking",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "android": {
+      "package": "com.voiceking.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "assets/icon.png",
+        "backgroundColor": "#10091F"
+      }
+    },
+    "plugins": [
+      "expo-router"
+    ],
+    "icon": "assets/icon.png"
+  }
+}

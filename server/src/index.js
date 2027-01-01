@@ -6,6 +6,7 @@ import rateLimit from 'express-rate-limit';
 import pg from 'pg';
 import { createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { AccessToken } from 'livekit-server-sdk';
 
 const { Pool } = pg;
 const required = ['DATABASE_URL', 'NEON_AUTH_JWKS_URL', 'OWNER_BOOTSTRAP_EMAIL'];
@@ -254,6 +255,34 @@ app.post('/api/rooms/:id/join', auth, requireAppUser, async (req,res) => {
     res.json({status:'joined',roomId:room.id,voice:'not_configured'});
   } catch(e) { await client.query('ROLLBACK'); console.error(e); res.status(500).json({error:'Unable to join room'}); }
   finally { client.release(); }
+});
+
+
+// Issue a short-lived LiveKit token only to users who are active members of this app room.
+app.post('/api/rooms/:id/voice-token', auth, requireAppUser, async (req,res) => {
+  const roomId=String(req.params.id||'');
+  if (!/^[0-9a-f-]{36}$/i.test(roomId)) return res.status(400).json({error:'Invalid room id'});
+  const livekitUrl=process.env.LIVEKIT_URL;
+  const apiKey=process.env.LIVEKIT_API_KEY;
+  const apiSecret=process.env.LIVEKIT_API_SECRET;
+  if (!livekitUrl || !apiKey || !apiSecret) return res.status(503).json({error:'Live voice service is not configured yet'});
+  try {
+    const membership=await pool.query(
+      `SELECT r.id FROM rooms r JOIN room_members m ON m.room_id=r.id
+       WHERE r.id=$1 AND r.status='live' AND m.user_id=$2 AND m.left_at IS NULL LIMIT 1`,
+      [roomId,req.appUser.id]
+    );
+    if (!membership.rowCount) return res.status(403).json({error:'Join this room before connecting to voice'});
+    const livekitRoom='voiceking-'+roomId;
+    const participantIdentity='member-'+String(req.appUser.id).replace(/[^a-zA-Z0-9_-]/g,'').slice(0,48);
+    const access=new AccessToken(apiKey,apiSecret,{identity:participantIdentity,ttl:'15m'});
+    access.addGrant({roomJoin:true,room:livekitRoom,canPublish:true,canSubscribe:true,canPublishData:false});
+    const token=await access.toJwt();
+    res.set('Cache-Control','no-store').json({serverUrl:livekitUrl,token,roomName:livekitRoom,participantIdentity});
+  } catch(e) {
+    console.error('LiveKit token creation failed:',e?.message||'unknown error');
+    res.status(500).json({error:'Unable to prepare live voice connection'});
+  }
 });
 
 // Gift catalogue and atomic wallet-backed gifting.

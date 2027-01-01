@@ -256,6 +256,56 @@ app.post('/api/rooms/:id/join', auth, requireAppUser, async (req,res) => {
   finally { client.release(); }
 });
 
+// Gift catalogue and atomic wallet-backed gifting.
+app.get('/api/gifts', auth, requireAppUser, async (_req,res) => {
+  try {
+    const result=await pool.query('SELECT id,gift_key,name,image_url,coin_price FROM gifts WHERE is_active=true ORDER BY sort_order,name');
+    res.set('Cache-Control','no-store').json({gifts:result.rows});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to load gifts'}); }
+});
+
+app.post('/api/gifts/send', auth, requireAppUser, async (req,res) => {
+  const giftId=String(req.body?.giftId||'');
+  const receiverId=String(req.body?.receiverUserId||'');
+  const roomId=req.body?.roomId?String(req.body.roomId):null;
+  const quantity=Number(req.body?.quantity||1);
+  if (!/^[0-9a-f-]{36}$/i.test(giftId) || !/^[0-9a-f-]{36}$/i.test(receiverId) || (roomId && !/^[0-9a-f-]{36}$/i.test(roomId)) || !Number.isSafeInteger(quantity) || quantity<1 || quantity>99) return res.status(400).json({error:'Invalid gift details'});
+  if (receiverId===req.appUser.id) return res.status(400).json({error:'You cannot send a gift to yourself'});
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const gift=(await client.query('SELECT id,name,coin_price FROM gifts WHERE id=$1 AND is_active=true FOR SHARE',[giftId])).rows[0];
+    if (!gift) { await client.query('ROLLBACK'); return res.status(404).json({error:'Gift not available'}); }
+    const receiver=(await client.query("SELECT id FROM app_users WHERE id=$1 AND status='active' FOR SHARE",[receiverId])).rows[0];
+    if (!receiver) { await client.query('ROLLBACK'); return res.status(404).json({error:'Receiver not found'}); }
+    if (roomId) {
+      const members=await client.query('SELECT user_id FROM room_members WHERE room_id=$1 AND user_id=ANY($2::uuid[]) AND left_at IS NULL',[roomId,[req.appUser.id,receiverId]]);
+      if (members.rowCount!==2) { await client.query('ROLLBACK'); return res.status(403).json({error:'Both users must be active room members'}); }
+    }
+    const total=Number(gift.coin_price)*quantity;
+    if (!Number.isSafeInteger(total) || total<=0) { await client.query('ROLLBACK'); return res.status(400).json({error:'Invalid gift total'}); }
+    const debit=await client.query('UPDATE wallets SET coin_balance=coin_balance-$1,updated_at=now() WHERE user_id=$2 AND coin_balance >= $1 RETURNING coin_balance',[total,req.appUser.id]);
+    if (!debit.rowCount) { await client.query('ROLLBACK'); return res.status(409).json({error:'Insufficient coins'}); }
+    await client.query('INSERT INTO wallets(user_id,coin_balance) VALUES($1,0) ON CONFLICT(user_id) DO NOTHING',[receiverId]);
+    const event=await client.query('INSERT INTO gift_events(sender_user_id,receiver_user_id,room_id,gift_id,quantity,total_coins) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,created_at',[req.appUser.id,receiverId,roomId,giftId,quantity,total]);
+    await client.query("INSERT INTO coin_transactions(user_id,amount,transaction_type,reference_id,idempotency_key,metadata) VALUES($1,$2,'gift_sent',$3,$4,$5::jsonb)",[req.appUser.id,-total,event.rows[0].id,'gift-sent:'+event.rows[0].id,JSON.stringify({gift_id:giftId,receiver_user_id:receiverId,quantity})]);
+    await client.query("INSERT INTO coin_transactions(user_id,amount,transaction_type,reference_id,idempotency_key,metadata) VALUES($1,$2,'gift_received',$3,$4,$5::jsonb)",[receiverId,total,event.rows[0].id,'gift-received:'+event.rows[0].id,JSON.stringify({gift_id:giftId,sender_user_id:req.appUser.id,quantity})]);
+    await client.query('COMMIT');
+    res.status(201).json({status:'sent',gift:gift.name,quantity,totalCoins:total,remainingCoins:Number(debit.rows[0].coin_balance)});
+  } catch(e) { await client.query('ROLLBACK').catch(()=>{}); console.error(e); res.status(500).json({error:'Unable to send gift'}); }
+  finally { client.release(); }
+});
+
+app.get('/api/membership/plans', auth, requireAppUser, async (req,res) => {
+  try {
+    const [plans,current]=await Promise.all([
+      pool.query('SELECT id,plan_key,name,price_minor_units,currency,duration_days,benefits FROM membership_plans WHERE is_active=true ORDER BY price_minor_units,duration_days'),
+      pool.query("SELECT p.plan_key,p.name,m.starts_at,m.ends_at FROM user_memberships m JOIN membership_plans p ON p.id=m.plan_id WHERE m.user_id=$1 AND m.status='active' AND m.ends_at>now() ORDER BY m.ends_at DESC LIMIT 1",[req.appUser.id])
+    ]);
+    res.set('Cache-Control','no-store').json({plans:plans.rows,current:current.rows[0]||null});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to load VIP plans'}); }
+});
+
 app.get('/api/wallet', auth, requireAppUser, async (req,res) => {
   try { const r=await pool.query('SELECT coin_balance FROM wallets WHERE user_id=$1',[req.appUser.id]); res.json({coinBalance:r.rows[0]?.coin_balance||0}); }
   catch(e) { console.error(e); res.status(500).json({error:'Unable to load wallet'}); }

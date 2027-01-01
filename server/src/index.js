@@ -242,7 +242,7 @@ app.post('/api/rooms', auth, requireAppUser, async (req,res) => {
     const created=await pool.query(`INSERT INTO rooms(owner_user_id,title,description,visibility,entry_fee_coins,max_participants)
       VALUES($1,$2,$3,$4,$5,$6) RETURNING id,title,description,visibility,entry_fee_coins,max_participants,status,created_at`,
       [req.appUser.id,title,description,visibility,fee,max]);
-    await pool.query(`INSERT INTO room_members(room_id,user_id,room_role) VALUES($1,$2,'host')`,[created.rows[0].id,req.appUser.id]);
+    await pool.query(`INSERT INTO room_members(room_id,user_id,room_role,seat_no) VALUES($1,$2,'host',1)`,[created.rows[0].id,req.appUser.id]);
     res.status(201).json({room:created.rows[0]});
   } catch(e) { console.error(e); res.status(500).json({error:'Unable to create room'}); }
 });
@@ -262,6 +262,51 @@ app.post('/api/rooms/:id/join', auth, requireAppUser, async (req,res) => {
     res.json({status:'joined',roomId:room.id,voice:'not_configured'});
   } catch(e) { await client.query('ROLLBACK'); console.error(e); res.status(500).json({error:'Unable to join room'}); }
   finally { client.release(); }
+});
+
+
+// Twelve numbered voice seats. A member may occupy one seat at a time.
+app.get('/api/rooms/:id/seats', auth, requireAppUser, async (req,res) => {
+  try {
+    const room=(await pool.query("SELECT id,max_participants FROM rooms WHERE id=$1 AND status='live'",[req.params.id])).rows[0];
+    if (!room) return res.status(404).json({error:'Room not found'});
+    const result=await pool.query(`SELECT m.seat_no,m.user_id,p.display_name,p.avatar_url,m.mic_muted,m.room_role
+      FROM room_members m JOIN user_profiles p ON p.user_id=m.user_id
+      WHERE m.room_id=$1 AND m.left_at IS NULL AND m.seat_no IS NOT NULL ORDER BY m.seat_no`,[room.id]);
+    const occupied=new Map(result.rows.map(x=>[Number(x.seat_no),x]));
+    const seats=Array.from({length:12},(_,i)=>({seatNo:i+1,occupied:occupied.has(i+1),...(occupied.get(i+1)||{})}));
+    const mine=result.rows.find(x=>x.user_id===req.appUser.id);
+    res.set('Cache-Control','no-store').json({seats,ownSeat:mine?Number(mine.seat_no):null,maxSeats:12});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to load room seats'}); }
+});
+
+app.post('/api/rooms/:id/seats/:seat/take', auth, requireAppUser, async (req,res) => {
+  const seat=Number(req.params.seat);
+  if (!Number.isInteger(seat)||seat<1||seat>12) return res.status(400).json({error:'Seat must be between 1 and 12'});
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const room=(await client.query("SELECT id FROM rooms WHERE id=$1 AND status='live' FOR UPDATE",[req.params.id])).rows[0];
+    if (!room) { await client.query('ROLLBACK'); return res.status(404).json({error:'Room not found'}); }
+    const member=(await client.query("SELECT 1 FROM room_members WHERE room_id=$1 AND user_id=$2 AND left_at IS NULL FOR UPDATE",[room.id,req.appUser.id])).rowCount;
+    if (!member) { await client.query('ROLLBACK'); return res.status(403).json({error:'Join the room before taking a seat'}); }
+    const occupied=(await client.query("SELECT user_id FROM room_members WHERE room_id=$1 AND seat_no=$2 AND left_at IS NULL",[room.id,seat])).rows[0];
+    if (occupied && occupied.user_id!==req.appUser.id) { await client.query('ROLLBACK'); return res.status(409).json({error:'This seat is already occupied'}); }
+    await client.query("UPDATE room_members SET seat_no=$1 WHERE room_id=$2 AND user_id=$3 AND left_at IS NULL",[seat,room.id,req.appUser.id]);
+    await client.query('COMMIT');
+    res.json({status:'seated',seatNo:seat});
+  } catch(e) { await client.query('ROLLBACK').catch(()=>{}); if(e.code==='23505') return res.status(409).json({error:'This seat is already occupied'}); console.error(e); res.status(500).json({error:'Unable to take seat'}); }
+  finally { client.release(); }
+});
+
+app.delete('/api/rooms/:id/seats/:seat', auth, requireAppUser, async (req,res) => {
+  const seat=Number(req.params.seat);
+  if (!Number.isInteger(seat)||seat<1||seat>12) return res.status(400).json({error:'Invalid seat'});
+  try {
+    const result=await pool.query("UPDATE room_members SET seat_no=NULL WHERE room_id=$1 AND user_id=$2 AND seat_no=$3 AND left_at IS NULL RETURNING seat_no",[req.params.id,req.appUser.id,seat]);
+    if (!result.rowCount) return res.status(404).json({error:'You do not occupy this seat'});
+    res.json({status:'seat_released'});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to release seat'}); }
 });
 
 

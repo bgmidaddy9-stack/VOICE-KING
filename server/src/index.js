@@ -82,7 +82,7 @@ app.post('/api/auth/token', async (req,res) => {
     const setCookies=typeof login.headers.getSetCookie==='function' ? login.headers.getSetCookie() : [login.headers.get('set-cookie')||''];
     const cookies=setCookies.map(v=>v.split(';')[0].trim()).filter(v=>v.includes('='));
     if (!cookies.length) return res.status(502).json({error:'Neon sign-in did not return a session cookie'});
-    const tokenResponse=await fetch(authBase+'/token',{method:'POST',headers:{'Content-Type':'application/json','Origin':'https://voiceking.app','Cookie':cookies.join('; ')},body:'{}'});
+    const tokenResponse=await fetch(authBase+'/token',{method:'GET',headers:{'Origin':'https://voiceking.app','Cookie':cookies.join('; ')}});
     const tokenData=await tokenResponse.json().catch(()=>({}));
     if (!tokenResponse.ok || !tokenData.token) return res.status(502).json({error:tokenData.message||tokenData.error||'Neon session token exchange failed'});
     res.set('Cache-Control','no-store').json({token:tokenData.token});

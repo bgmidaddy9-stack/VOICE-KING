@@ -382,7 +382,7 @@ app.post('/api/gifts/send', auth, requireAppUser, async (req,res) => {
 app.get('/api/membership/plans', auth, requireAppUser, async (req,res) => {
   try {
     const [plans,current]=await Promise.all([
-      pool.query('SELECT id,plan_key,name,price_minor_units,currency,duration_days,benefits FROM membership_plans WHERE is_active=true ORDER BY price_minor_units,duration_days'),
+      pool.query('SELECT id,plan_key,name,coin_price,duration_days,benefits FROM membership_plans WHERE is_active=true ORDER BY coin_price,duration_days'),
       pool.query("SELECT p.plan_key,p.name,m.starts_at,m.ends_at FROM user_memberships m JOIN membership_plans p ON p.id=m.plan_id WHERE m.user_id=$1 AND m.status='active' AND m.ends_at>now() ORDER BY m.ends_at DESC LIMIT 1",[req.appUser.id])
     ]);
     res.set('Cache-Control','no-store').json({plans:plans.rows,current:current.rows[0]||null});

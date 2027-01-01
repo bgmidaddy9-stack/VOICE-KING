@@ -1,0 +1,8 @@
+{
+  "appId": "com.voiceking.app",
+  "appName": "VOICE KING",
+  "webDir": "dist",
+  "android": {
+    "path": "android"
+  }
+}

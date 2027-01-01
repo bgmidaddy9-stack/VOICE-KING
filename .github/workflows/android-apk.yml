@@ -44,6 +44,9 @@ jobs:
       - name: Check Expo project
         run: npx expo-doctor
 
+      - name: Render launcher icon from selected Royal VK SVG
+        run: npx --yes sharp-cli -i assets/voice-king-royal-vk.svg -o assets/icon.png resize 512 512
+
       - name: Generate Android project
         run: npx expo prebuild --platform android --clean
 

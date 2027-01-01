@@ -22,7 +22,7 @@ app.use('/api/auth/', rateLimit({ windowMs: 15 * 60_000, limit: 12, standardHead
 
 async function auth(req, res, next) {
   try {
-    const token = (req.headers.authorization || '').replace(/^Bearer\\s+/i, '');
+    const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!token) return res.status(401).json({ error: 'Bearer token required' });
     const verifyOptions = {};
     if (process.env.NEON_AUTH_ISSUER) verifyOptions.issuer = process.env.NEON_AUTH_ISSUER;
@@ -199,7 +199,7 @@ app.put('/api/owner/co-owners/:seat', auth, async (req,res) => {
     await client.query('SELECT pg_advisory_xact_lock(9012028)');
     const actor = await loadUser(client, req.identity);
     if (!actor || actor.role_key !== 'main_owner' || actor.status !== 'active') { await client.query('ROLLBACK'); return res.status(403).json({error:'Main Owner only'}); }
-    const target = await client.query("SELECT id FROM app_users WHERE lower(email)=$1 AND status='active' FOR UPDATE',[email]);
+    const target = await client.query("SELECT id FROM app_users WHERE lower(email)=$1 AND status='active' FOR UPDATE",[email]);
     if (!target.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({error:'User must register and verify email first'}); }
     const targetId = target.rows[0].id;
     if (targetId === actor.id) { await client.query('ROLLBACK'); return res.status(400).json({error:'Main Owner cannot occupy a Co-Owner seat'}); }

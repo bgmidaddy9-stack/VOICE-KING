@@ -389,6 +389,49 @@ app.get('/api/membership/plans', auth, requireAppUser, async (req,res) => {
   } catch(e) { console.error(e); res.status(500).json({error:'Unable to load VIP plans'}); }
 });
 
+// VIP plans are purchased with wallet coins. Main Owner and Co-Owners are exempt.
+app.post('/api/membership/purchase', auth, requireAppUser, async (req,res) => {
+  const planId=String(req.body?.planId||'');
+  if (!/^[0-9a-f-]{36}$/i.test(planId)) return res.status(400).json({error:'Valid VIP plan required'});
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const plan=(await client.query('SELECT id,plan_key,name,coin_price,duration_days FROM membership_plans WHERE id=$1 AND is_active=true FOR SHARE',[planId])).rows[0];
+    if (!plan) { await client.query('ROLLBACK'); return res.status(404).json({error:'VIP plan is not available'}); }
+    const role=req.appUser.role_key;
+    const exempt=role==='main_owner'||role==='co_owner';
+    const price=Number(plan.coin_price);
+    if (!exempt && (!Number.isSafeInteger(price)||price<1)) { await client.query('ROLLBACK'); return res.status(409).json({error:'VIP price has not been configured by Main Owner'}); }
+    const current=(await client.query("SELECT id,ends_at FROM user_memberships WHERE user_id=$1 AND status='active' AND ends_at>now() ORDER BY ends_at DESC LIMIT 1 FOR UPDATE",[req.appUser.id])).rows[0];
+    if (current) { await client.query('ROLLBACK'); return res.status(409).json({error:'You already have an active VIP membership',endsAt:current.ends_at}); }
+    if (!exempt) {
+      const debit=await client.query('UPDATE wallets SET coin_balance=coin_balance-$1,updated_at=now() WHERE user_id=$2 AND coin_balance >= $1 RETURNING coin_balance',[price,req.appUser.id]);
+      if (!debit.rowCount) { await client.query('ROLLBACK'); return res.status(409).json({error:'Insufficient coins'}); }
+    }
+    const membership=await client.query("INSERT INTO user_memberships(user_id,plan_id,starts_at,ends_at,status,payment_reference) VALUES($1,$2,now(),now()+($3::int * interval '1 day'),'active',$4) RETURNING id,starts_at,ends_at",[req.appUser.id,plan.id,plan.duration_days,'vip:'+randomUUID()]);
+    if (!exempt) await client.query("INSERT INTO coin_transactions(user_id,amount,transaction_type,reference_id,idempotency_key,metadata) VALUES($1,$2,'admin_adjustment',$3,$4,$5::jsonb)",[req.appUser.id,-price,membership.rows[0].id,'vip:'+membership.rows[0].id,JSON.stringify({plan_key:plan.plan_key,plan_name:plan.name})]);
+    await client.query('COMMIT');
+    res.status(201).json({status:'active',plan:plan.name,endsAt:membership.rows[0].ends_at,coinsCharged:exempt?0:price,exempt});
+  } catch(e) { await client.query('ROLLBACK').catch(()=>{}); console.error(e); res.status(500).json({error:'Unable to activate VIP'}); }
+  finally { client.release(); }
+});
+
+app.put('/api/owner/vip-plans/:level', auth, async (req,res) => {
+  const level=Number(req.params.level), coinPrice=Number(req.body?.coinPrice), durationDays=Number(req.body?.durationDays);
+  if (!Number.isInteger(level)||level<1||level>14||!Number.isSafeInteger(coinPrice)||coinPrice<1||coinPrice>100000000||!Number.isInteger(durationDays)||durationDays<1||durationDays>3650) return res.status(400).json({error:'VIP level, coin price and duration are invalid'});
+  const client=await pool.connect();
+  try {
+    const actor=await loadUser(client,req.identity);
+    if (!actor||actor.role_key!=='main_owner'||actor.status!=='active') return res.status(403).json({error:'Main Owner only'});
+    const plan=await client.query(`INSERT INTO membership_plans(plan_key,name,price_minor_units,currency,duration_days,benefits,is_active,coin_price)
+      VALUES($1,$2,0,'INR',$3,jsonb_build_object('vip_level',$4),true,$5)
+      ON CONFLICT(plan_key) DO UPDATE SET name=EXCLUDED.name,duration_days=EXCLUDED.duration_days,coin_price=EXCLUDED.coin_price,is_active=true,benefits=EXCLUDED.benefits
+      RETURNING id,plan_key,name,coin_price,duration_days`,[`vip_${level}`,`VIP ${level}`,durationDays,level,coinPrice]);
+    res.json({plan:plan.rows[0]});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to save VIP price'}); }
+  finally { client.release(); }
+});
+
 app.get('/api/wallet', auth, requireAppUser, async (req,res) => {
   try { const r=await pool.query('SELECT coin_balance FROM wallets WHERE user_id=$1',[req.appUser.id]); res.json({coinBalance:r.rows[0]?.coin_balance||0}); }
   catch(e) { console.error(e); res.status(500).json({error:'Unable to load wallet'}); }

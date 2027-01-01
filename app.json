@@ -18,6 +18,9 @@
     "plugins": [
       "expo-router"
     ],
-    "icon": "assets/icon.png"
+    "icon": "assets/icon.png",
+    "web": {
+      "bundler": "metro"
+    }
   }
 }

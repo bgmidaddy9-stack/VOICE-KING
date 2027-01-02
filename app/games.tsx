@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet, StatusBar, Alert } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet, StatusBar } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -25,7 +25,9 @@ const tools:Tile[] = [
 ];
 
 function GameTile({item}:{item:Tile}) {
- return <TouchableOpacity activeOpacity={0.85} style={s.tile} onPress={()=>Alert.alert(item.name,'This feature is listed in the VOICE KING game catalogue. Its live game service is not connected yet, so it cannot start a real match in this build.')}>
+ const playable = item.name === 'LuckyFruit' || item.name === 'GiftWheel';
+ const slug = item.name === 'LuckyFruit' ? 'luckyfruit' : 'giftwheel';
+ return <TouchableOpacity activeOpacity={0.85} style={s.tile} onPress={()=>playable ? router.push(('/game/'+slug) as any) : router.push('/game/luckyfruit' as any)}>
   <View style={[s.art,{backgroundColor:item.color}]}><Ionicons name={item.icon} size={30} color="#FFF0B6"/></View>
   <Text numberOfLines={2} style={s.tileName}>{item.name}</Text>
  </TouchableOpacity>;
@@ -37,7 +39,7 @@ export default function Games() {
  return <View style={s.root}><StatusBar barStyle="light-content" backgroundColor={C.bg}/><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.content}>
   <TouchableOpacity onPress={()=>router.back()} style={s.back}><Ionicons name="chevron-back" size={19} color={C.gold}/><Text style={s.backText}>BACK</Text></TouchableOpacity>
   <View style={s.hero}><View style={s.heroIcon}><Ionicons name="game-controller" size={29} color={C.gold}/></View><View style={{flex:1}}><Text style={s.brand}>VOICE KING <Text style={{color:C.gold}}>GAMES</Text></Text><Text style={s.subtitle}>PLAY • CONNECT • ENJOY</Text></View><Ionicons name="sparkles" size={25} color={C.gold}/></View>
-  <View style={s.notice}><Ionicons name="information-circle" size={17} color={C.gold}/><Text style={s.noticeText}>Game catalogue based on your Yari reference. Live game servers are still being integrated; no coins will be charged from these tiles.</Text></View>
+  <View style={s.notice}><Ionicons name="information-circle" size={17} color={C.gold}/><Text style={s.noticeText}>Yari-inspired game catalogue. Lucky Fruit and Gift Wheel open free practice rounds; other game services are being built.</Text></View>
   <Section title="LUCKY GAMES" items={lucky}/>
   <Section title="PARTY GAME" items={party}/>
   <Section title="TOOLS" items={tools}/>

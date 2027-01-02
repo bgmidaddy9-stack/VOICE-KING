@@ -1044,8 +1044,83 @@ app.post('/api/owner/leaderboard/settle', auth, async (req,res) => {
   finally { client.release(); }
 });
 
+
+ // Authenticated multiplayer lobby foundation. Matches never stake or transfer coins.
+ app.get('/api/multiplayer/games', auth, requireAppUser, async (_req,res) => {
+   const ids=['luckyfruit','giftwheel','royalquiz','lucky77-pro','greedybaby','greedystar','lucky-crash','lucky777','crashrocket','super-gems','original-777','megajackpot','dragonvstiger','lucky-bag','video-music','pk','super-winner'];
+   res.json({games:ids.map(id=>({id,name:id.toUpperCase().replaceAll('-',' '),mode:'multiplayer',minPlayers:2,maxPlayers:8}))});
+ });
+ app.post('/api/multiplayer/rooms', auth, requireAppUser, async (req,res) => {
+   const game=String(req.body?.game||''); const title=String(req.body?.title||'').trim().slice(0,50); const max=Number(req.body?.maxPlayers||8);
+   const ids=new Set(['luckyfruit','giftwheel','royalquiz','lucky77-pro','greedybaby','greedystar','lucky-crash','lucky777','crashrocket','super-gems','original-777','megajackpot','dragonvstiger','lucky-bag','video-music','pk','super-winner']);
+   if(!ids.has(game)||!Number.isInteger(max)||max<2||max>12)return res.status(400).json({error:'Invalid game room settings'});
+   const client=await pool.connect();
+   try { await client.query('BEGIN');
+     const room=(await client.query('INSERT INTO multiplayer_game_rooms(game_key,title,host_user_id,max_players) VALUES($1,$2,$3,$4) RETURNING id,game_key,title,status,max_players,created_at',[game,title||game.toUpperCase(),req.appUser.id,max])).rows[0];
+     await client.query('INSERT INTO multiplayer_game_players(room_id,user_id) VALUES($1,$2)',[room.id,req.appUser.id]);
+     await client.query('COMMIT');res.status(201).json({room});
+   } catch(e){await client.query('ROLLBACK').catch(()=>{});console.error(e);res.status(500).json({error:'Unable to create game room'});} finally{client.release();}
+ });
+ app.post('/api/multiplayer/rooms/:id/join', auth, requireAppUser, async(req,res)=>{
+   const client=await pool.connect(); try { await client.query('BEGIN');
+     const room=(await client.query("SELECT * FROM multiplayer_game_rooms WHERE id=$1 AND status IN ('waiting','active') FOR UPDATE",[req.params.id])).rows[0];
+     if(!room){await client.query('ROLLBACK');return res.status(404).json({error:'Game room not found'});}
+     const count=await client.query('SELECT count(*)::int n FROM multiplayer_game_players WHERE room_id=$1 AND left_at IS NULL',[room.id]);
+     const exists=await client.query('SELECT 1 FROM multiplayer_game_players WHERE room_id=$1 AND user_id=$2 AND left_at IS NULL',[room.id,req.appUser.id]);
+     if(!exists.rowCount&&count.rows[0].n>=room.max_players){await client.query('ROLLBACK');return res.status(409).json({error:'Game room is full'});}
+     if(!exists.rowCount)await client.query('INSERT INTO multiplayer_game_players(room_id,user_id) VALUES($1,$2)',[room.id,req.appUser.id]);
+     await client.query('COMMIT');res.json({status:'joined',roomId:room.id});
+   }catch(e){await client.query('ROLLBACK').catch(()=>{});console.error(e);res.status(500).json({error:'Unable to join game room'});}finally{client.release();}
+ });
+ app.get('/api/multiplayer/rooms/:id/state', auth, requireAppUser, async(req,res)=>{
+   try {
+     const member=await pool.query('SELECT r.id,r.game_key,r.title,r.status,r.max_players,r.host_user_id FROM multiplayer_game_rooms r JOIN multiplayer_game_players p ON p.room_id=r.id WHERE r.id=$1 AND p.user_id=$2 AND p.left_at IS NULL',[req.params.id,req.appUser.id]);
+     if(!member.rowCount)return res.status(403).json({error:'Join this game room first'});
+     const room=member.rows[0];
+     const players=await pool.query('SELECT p.user_id,p.ready,p.score,u.display_name FROM multiplayer_game_players p JOIN user_profiles u ON u.user_id=p.user_id WHERE p.room_id=$1 AND p.left_at IS NULL ORDER BY p.joined_at',[room.id]);
+     const events=await pool.query('SELECT id,user_id,event_type,payload,created_at FROM multiplayer_game_events WHERE room_id=$1 ORDER BY id DESC LIMIT 50',[room.id]);
+     res.set('Cache-Control','no-store').json({room:{id:room.id,game:room.game_key,title:room.title,status:room.status,maxPlayers:room.max_players,hostUserId:room.host_user_id},players:players.rows,events:events.rows.reverse()});
+   }catch(e){console.error(e);res.status(500).json({error:'Unable to load game state'});}
+ });
+ app.post('/api/multiplayer/rooms/:id/ready', auth, requireAppUser, async(req,res)=>{
+   const ready=req.body?.ready===true;
+   try {
+     const u=await pool.query('UPDATE multiplayer_game_players SET ready=$1 WHERE room_id=$2 AND user_id=$3 AND left_at IS NULL RETURNING room_id',[ready,req.params.id,req.appUser.id]);
+     if(!u.rowCount)return res.status(403).json({error:'You are not in this game room'});
+     await pool.query("INSERT INTO multiplayer_game_events(room_id,user_id,event_type,payload) VALUES($1,$2,'ready',jsonb_build_object('ready',$3::boolean))",[req.params.id,req.appUser.id,ready]);
+     res.json({status:'updated',ready});
+   }catch(e){console.error(e);res.status(500).json({error:'Unable to update ready status'});}
+ });
+ app.post('/api/multiplayer/rooms/:id/leave', auth, requireAppUser, async(req,res)=>{
+   try{await pool.query('UPDATE multiplayer_game_players SET left_at=now(),ready=false WHERE room_id=$1 AND user_id=$2 AND left_at IS NULL',[req.params.id,req.appUser.id]);res.json({status:'left'});}
+   catch(e){console.error(e);res.status(500).json({error:'Unable to leave game room'});}
+ });
+
 const port = Number(process.env.PORT || 3000);
 pool.query(`
+
+CREATE TABLE IF NOT EXISTS public.multiplayer_game_rooms (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(), game_key text NOT NULL, title text NOT NULL,
+ host_user_id uuid NOT NULL REFERENCES public.app_users(id) ON DELETE CASCADE,
+ max_players integer NOT NULL CHECK(max_players BETWEEN 2 AND 12),
+ status text NOT NULL DEFAULT 'waiting' CHECK(status IN ('waiting','active','finished','cancelled')),
+ created_at timestamptz NOT NULL DEFAULT now(), started_at timestamptz, finished_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS idx_multiplayer_rooms_lobby ON public.multiplayer_game_rooms(status,game_key,created_at DESC);
+CREATE TABLE IF NOT EXISTS public.multiplayer_game_players (
+ room_id uuid NOT NULL REFERENCES public.multiplayer_game_rooms(id) ON DELETE CASCADE,
+ user_id uuid NOT NULL REFERENCES public.app_users(id) ON DELETE CASCADE,
+ ready boolean NOT NULL DEFAULT false, score integer NOT NULL DEFAULT 0 CHECK(score>=0),
+ joined_at timestamptz NOT NULL DEFAULT now(), left_at timestamptz,
+ PRIMARY KEY(room_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS public.multiplayer_game_events (
+ id bigserial PRIMARY KEY, room_id uuid NOT NULL REFERENCES public.multiplayer_game_rooms(id) ON DELETE CASCADE,
+ user_id uuid REFERENCES public.app_users(id) ON DELETE SET NULL,
+ event_type text NOT NULL, payload jsonb NOT NULL DEFAULT '{}'::jsonb, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_multiplayer_events_room ON public.multiplayer_game_events(room_id,id DESC);
+
 CREATE TABLE IF NOT EXISTS public.royal_quiz_sessions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES public.app_users(id) ON DELETE CASCADE,

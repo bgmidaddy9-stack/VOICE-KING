@@ -907,6 +907,56 @@ const weekStartUtc = (date = new Date()) => {
   return d.toISOString().slice(0, 10);
 };
 
+// Server-authoritative Royal Quiz. Correct answers award leaderboard points; clients never submit point values.
+const royalQuizQuestions = [
+  {q:'Which planet is known as the Red Planet?',choices:['Venus','Mars','Jupiter','Mercury'],answer:1},
+  {q:'How many sides does a hexagon have?',choices:['Five','Six','Seven','Eight'],answer:1},
+  {q:'Which is the largest ocean on Earth?',choices:['Atlantic','Indian','Pacific','Arctic'],answer:2},
+  {q:'What is 12 × 8?',choices:['86','92','96','108'],answer:2},
+  {q:'Which gas do plants absorb from the air?',choices:['Oxygen','Carbon dioxide','Nitrogen','Hydrogen'],answer:1},
+  {q:'How many minutes are in two hours?',choices:['100','110','120','140'],answer:2},
+  {q:'Which animal is the largest mammal?',choices:['Elephant','Blue whale','Giraffe','Hippopotamus'],answer:1},
+  {q:'What is the capital of Japan?',choices:['Seoul','Beijing','Tokyo','Bangkok'],answer:2},
+  {q:'Which shape has three sides?',choices:['Square','Triangle','Pentagon','Circle'],answer:1},
+  {q:'What is the boiling point of water at sea level in Celsius?',choices:['50','80','100','120'],answer:2}
+];
+app.post('/api/games/royal-quiz/start', auth, requireAppUser, async (req,res) => {
+  try {
+    const q=royalQuizQuestions[Math.floor(Math.random()*royalQuizQuestions.length)];
+    const created=await pool.query(`INSERT INTO royal_quiz_sessions(user_id,question,choices,correct_index,expires_at)
+      VALUES($1,$2,$3::jsonb,$4,now()+interval '2 minutes') RETURNING id,expires_at`,
+      [req.appUser.id,q.q,JSON.stringify(q.choices),q.answer]);
+    res.set('Cache-Control','no-store').json({sessionId:created.rows[0].id,question:q.q,choices:q.choices,expiresAt:created.rows[0].expires_at});
+  } catch(e) { console.error('Royal Quiz start failed:',e.message); res.status(500).json({error:'Unable to start quiz'}); }
+});
+app.post('/api/games/royal-quiz/answer', auth, requireAppUser, async (req,res) => {
+  const sessionId=String(req.body?.sessionId||''), choice=Number(req.body?.choice);
+  if(!uuidPattern.test(sessionId)||!Number.isInteger(choice)||choice<0||choice>3) return res.status(400).json({error:'Invalid quiz answer'});
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const q=await client.query('SELECT * FROM royal_quiz_sessions WHERE id=$1 AND user_id=$2 FOR UPDATE',[sessionId,req.appUser.id]);
+    if(!q.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'Quiz session not found'});}
+    const session=q.rows[0];
+    if(session.answered_at){await client.query('ROLLBACK');return res.status(409).json({error:'This quiz was already answered'});}
+    if(new Date(session.expires_at).getTime()<Date.now()){await client.query('UPDATE royal_quiz_sessions SET answered_at=now() WHERE id=$1',[sessionId]);await client.query('COMMIT');return res.status(410).json({error:'Quiz expired. Start another round.'});}
+    const correct=choice===Number(session.correct_index);
+    const points=correct?10:0;
+    await client.query('UPDATE royal_quiz_sessions SET answered_at=now(),selected_index=$2,awarded_points=$3 WHERE id=$1',[sessionId,choice,points]);
+    if(points){
+      const week=weekStartUtc();
+      await client.query(`INSERT INTO leaderboard_score_events(event_id,user_id,game,points,occurred_at,week_start)
+        VALUES($1,$2,'royal_quiz',$3,now(),$4::date)`,[sessionId,req.appUser.id,points,week]);
+      await client.query(`INSERT INTO leaderboard_weekly_points(user_id,week_start,points)
+        VALUES($1,$2::date,$3) ON CONFLICT(user_id,week_start) DO UPDATE
+        SET points=leaderboard_weekly_points.points+EXCLUDED.points,updated_at=now()`,[req.appUser.id,week,points]);
+    }
+    await client.query('COMMIT');
+    res.json({correct,points,correctAnswer:Number(session.correct_index),message:correct?'Correct! 10 points added to your weekly ranking.':'Not quite. No points this round.'});
+  } catch(e){await client.query('ROLLBACK').catch(()=>{});console.error('Royal Quiz answer failed:',e.message);res.status(500).json({error:'Unable to submit answer'});}
+  finally{client.release();}
+});
+
 // Weekly Royal Champions: points come only from trusted game services signing events.
 app.get('/api/leaderboard/weekly', auth, requireAppUser, async (_req,res) => {
   try {
@@ -994,6 +1044,19 @@ app.post('/api/owner/leaderboard/settle', auth, async (req,res) => {
 
 const port = Number(process.env.PORT || 3000);
 pool.query(`
+CREATE TABLE IF NOT EXISTS public.royal_quiz_sessions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES public.app_users(id) ON DELETE CASCADE,
+  question text NOT NULL,
+  choices jsonb NOT NULL,
+  correct_index integer NOT NULL CHECK(correct_index BETWEEN 0 AND 3),
+  expires_at timestamptz NOT NULL,
+  answered_at timestamptz,
+  selected_index integer,
+  awarded_points integer NOT NULL DEFAULT 0 CHECK(awarded_points IN (0,10)),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_royal_quiz_user_created ON public.royal_quiz_sessions(user_id,created_at DESC);
 CREATE TABLE IF NOT EXISTS public.leaderboard_score_events (
   event_id uuid PRIMARY KEY,
   user_id uuid NOT NULL REFERENCES public.app_users(id) ON DELETE CASCADE,

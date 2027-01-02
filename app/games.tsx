@@ -9,6 +9,7 @@ type Tile = { name:string; icon:keyof typeof Ionicons.glyphMap; color:string; no
 const lucky:Tile[] = [
  {name:'Lucky77 Pro',icon:'sparkles',color:'#6B1B32'}, {name:'GreedyBaby',icon:'happy',color:'#6A2B51'},
  {name:'LuckyFruit',icon:'nutrition',color:'#8A3A1D'}, {name:'GiftWheel',icon:'sync-circle',color:'#6B3D16'},
+ {name:'Royal Quiz',icon:'school',color:'#59418C',note:'SERVER SCORED'},
  {name:'Greedy Star',icon:'star',color:'#53317E'}, {name:'Lucky Crash',icon:'flash',color:'#873026'},
  {name:'Lucky777',icon:'trophy',color:'#6B252C'}, {name:'CrashRocket',icon:'rocket',color:'#214D70'},
  {name:'Super Gems',icon:'diamond',color:'#237247'}, {name:'Original 777',icon:'albums',color:'#672E69'},
@@ -25,8 +26,8 @@ const tools:Tile[] = [
 ];
 
 function GameTile({item}:{item:Tile}) {
- const playable = item.name === 'LuckyFruit' || item.name === 'GiftWheel';
- const slug = item.name === 'LuckyFruit' ? 'luckyfruit' : 'giftwheel';
+ const playable = item.name === 'LuckyFruit' || item.name === 'GiftWheel' || item.name === 'Royal Quiz';
+ const slug = item.name === 'LuckyFruit' ? 'luckyfruit' : item.name === 'GiftWheel' ? 'giftwheel' : 'royalquiz';
  return <TouchableOpacity activeOpacity={0.85} style={s.tile} onPress={()=>playable ? router.push(('/game/'+slug) as any) : Alert.alert(item.name,'This game is in the catalogue. Its dedicated game server and rules are not connected yet.')}>
   <View style={[s.art,{backgroundColor:item.color}]}><Ionicons name={item.icon} size={30} color="#FFF0B6"/></View>
   <Text numberOfLines={2} style={s.tileName}>{item.name}</Text>
@@ -39,7 +40,7 @@ export default function Games() {
  return <View style={s.root}><StatusBar barStyle="light-content" backgroundColor={C.bg}/><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.content}>
   <TouchableOpacity onPress={()=>router.back()} style={s.back}><Ionicons name="chevron-back" size={19} color={C.gold}/><Text style={s.backText}>BACK</Text></TouchableOpacity>
   <View style={s.hero}><View style={s.heroIcon}><Ionicons name="game-controller" size={29} color={C.gold}/></View><View style={{flex:1}}><Text style={s.brand}>VOICE KING <Text style={{color:C.gold}}>GAMES</Text></Text><Text style={s.subtitle}>PLAY • CONNECT • ENJOY</Text></View><Ionicons name="sparkles" size={25} color={C.gold}/></View>
-  <View style={s.notice}><Ionicons name="information-circle" size={17} color={C.gold}/><Text style={s.noticeText}>Yari-inspired game catalogue. Lucky Fruit and Gift Wheel open free practice rounds; other game services are being built.</Text></View>
+  <View style={s.notice}><Ionicons name="information-circle" size={17} color={C.gold}/><Text style={s.noticeText}>Royal Quiz is a server-verified skill game that awards weekly ranking points. Lucky Fruit and Gift Wheel are free practice-only. Other catalogue titles are not playable yet.</Text></View>
   <Section title="LUCKY GAMES" items={lucky}/>
   <Section title="PARTY GAME" items={party}/>
   <Section title="TOOLS" items={tools}/>

@@ -2,6 +2,7 @@ import React,{useEffect,useMemo,useState} from 'react';
 import {View,Text,ScrollView,TouchableOpacity,StyleSheet,StatusBar} from 'react-native';
 import {router,useLocalSearchParams} from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
+import MultiplayerLobby from '../components/MultiplayerLobby';
 
 const gold='#E9C36A',bg='#090710',panel='#171020',muted='#A99FB8';
 const fruitOptions=[{name:'CHERRY',emoji:'🍒',color:'#7D263D'},{name:'GRAPES',emoji:'🍇',color:'#51316F'},{name:'LEMON',emoji:'🍋',color:'#79611F'},{name:'WATERMELON',emoji:'🍉',color:'#286044'},{name:'ORANGE',emoji:'🍊',color:'#8A421D'},{name:'APPLE',emoji:'🍎',color:'#852C35'}];
@@ -29,7 +30,7 @@ export default function GameScreen(){
  if(catalog) return <View style={s.root}><StatusBar barStyle="light-content"/><ScrollView contentContainerStyle={s.wrap}>
  <TouchableOpacity onPress={()=>router.back()}><Text style={s.back}>‹  BACK TO GAMES</Text></TouchableOpacity>
  <View style={s.hero}><Text style={{fontSize:62}}>{catalog.emoji}</Text><Text style={s.brand}>VOICE KING</Text><Text style={s.title}>{catalog.title}</Text><Text style={s.sub}>FREE PRACTICE CHALLENGE</Text></View>
- <View style={s.practice}><Text style={s.practiceTitle}>PRACTICE ONLY · NO WAGERING</Text><Text style={s.practiceText}>Local practice mini-game. Scores are for fun only and never enter your coin wallet, cannot be bought, transferred or withdrawn. Party games are not live multiplayer yet.</Text></View>
+ <MultiplayerLobby gameKey={key} title={catalog.title}/><View style={s.practice}><Text style={s.practiceTitle}>PRACTICE ONLY · NO WAGERING</Text><Text style={s.practiceText}>Local practice mini-game. Scores are for fun only and never enter your coin wallet, cannot be bought, transferred or withdrawn. Party games are not live multiplayer yet.</Text></View>
  <View style={s.panel}><Text style={s.section}>YOUR CHALLENGE</Text><Text style={s.quizQuestion}>{catalog.action}</Text><View style={s.result}><Text style={s.resultLabel}>PRACTICE SCORE</Text><Text style={s.resultValue}>{practiceScore}</Text><Text style={s.resultNote}>Rounds played: {practiceRound}</Text></View><TouchableOpacity onPress={runCatalogRound} style={s.play}><Text style={s.playText}>{catalog.action.toUpperCase()}</Text></TouchableOpacity>{!!practiceOutcome&&<Text style={[s.resultNote,{marginTop:12,textAlign:'center'}]}>{practiceOutcome}</Text>}</View>
  <Text style={s.empty}>No real-money betting, wallet rewards or live opponents in this practice mode.</Text>
  </ScrollView></View>;

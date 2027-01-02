@@ -261,11 +261,23 @@ app.post('/api/rooms/:id/join', auth, requireAppUser, async (req,res) => {
     const existing=await client.query('SELECT 1 FROM room_members WHERE room_id=$1 AND user_id=$2 AND left_at IS NULL',[room.id,req.appUser.id]);
     if (!existing.rowCount) await client.query(`INSERT INTO room_members(room_id,user_id,room_role) VALUES($1,$2,'participant')`,[room.id,req.appUser.id]);
     await client.query('COMMIT');
-    res.json({status:'joined',roomId:room.id,voice:'not_configured'});
+    res.json({status:'joined',roomId:room.id});
   } catch(e) { await client.query('ROLLBACK'); console.error(e); res.status(500).json({error:'Unable to join room'}); }
   finally { client.release(); }
 });
 
+
+// Leave a room cleanly and release the member's voice seat.
+app.post('/api/rooms/:id/leave', auth, requireAppUser, async (req,res) => {
+  try {
+    const result=await pool.query(
+      "UPDATE room_members SET left_at=NOW(),seat_no=NULL,mic_muted=true WHERE room_id=$1 AND user_id=$2 AND left_at IS NULL RETURNING room_id",
+      [req.params.id,req.appUser.id]
+    );
+    if (!result.rowCount) return res.json({status:'already_left'});
+    res.json({status:'left'});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to leave room'}); }
+});
 
 // Twelve numbered voice seats. A member may occupy one seat at a time.
 app.get('/api/rooms/:id/seats', auth, requireAppUser, async (req,res) => {

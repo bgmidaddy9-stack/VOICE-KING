@@ -1091,12 +1091,42 @@ app.post('/api/owner/leaderboard/settle', auth, async (req,res) => {
  });
  app.post('/api/multiplayer/rooms/:id/ready', auth, requireAppUser, async(req,res)=>{
    const ready=req.body?.ready===true;
+   const client=await pool.connect();
    try {
-     const u=await pool.query('UPDATE multiplayer_game_players SET ready=$1 WHERE room_id=$2 AND user_id=$3 AND left_at IS NULL RETURNING room_id',[ready,req.params.id,req.appUser.id]);
-     if(!u.rowCount)return res.status(403).json({error:'You are not in this game room'});
-     await pool.query("INSERT INTO multiplayer_game_events(room_id,user_id,event_type,payload) VALUES($1,$2,'ready',jsonb_build_object('ready',$3::boolean))",[req.params.id,req.appUser.id,ready]);
-     res.json({status:'updated',ready});
-   }catch(e){console.error(e);res.status(500).json({error:'Unable to update ready status'});}
+     await client.query('BEGIN');
+     const u=await client.query('UPDATE multiplayer_game_players SET ready=$1 WHERE room_id=$2 AND user_id=$3 AND left_at IS NULL RETURNING room_id',[ready,req.params.id,req.appUser.id]);
+     if(!u.rowCount){await client.query('ROLLBACK');return res.status(403).json({error:'You are not in this game room'});}
+     await client.query("INSERT INTO multiplayer_game_events(room_id,user_id,event_type,payload) VALUES($1,$2,'ready',jsonb_build_object('ready',$3::boolean))",[req.params.id,req.appUser.id,ready]);
+     const counts=await client.query("SELECT count(*)::int total,count(*) FILTER(WHERE ready)::int ready FROM multiplayer_game_players WHERE room_id=$1 AND left_at IS NULL",[req.params.id]);
+     let started=false;
+     if(counts.rows[0].total>=2&&counts.rows[0].total===counts.rows[0].ready){
+       const start=await client.query("UPDATE multiplayer_game_rooms SET status='active',started_at=now() WHERE id=$1 AND status='waiting' RETURNING id",[req.params.id]);
+       started=!!start.rowCount;
+       if(started) await client.query("INSERT INTO multiplayer_game_events(room_id,user_id,event_type,payload) VALUES($1,$2,'game_started','{}'::jsonb)",[req.params.id,req.appUser.id]);
+     }
+     await client.query('COMMIT');res.json({status:'updated',ready,started});
+   }catch(e){await client.query('ROLLBACK').catch(()=>{});console.error(e);res.status(500).json({error:'Unable to update ready status'});}
+   finally{client.release();}
+ });
+ app.post('/api/multiplayer/rooms/:id/action', auth, requireAppUser, async(req,res)=>{
+   const client=await pool.connect();
+   try{
+     await client.query('BEGIN');
+     const room=(await client.query("SELECT id,status FROM multiplayer_game_rooms WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+     if(!room||room.status!=='active'){await client.query('ROLLBACK');return res.status(409).json({error:'Game is not active yet'});}
+     const player=await client.query("UPDATE multiplayer_game_players SET score=score+1 WHERE room_id=$1 AND user_id=$2 AND left_at IS NULL RETURNING score",[room.id,req.appUser.id]);
+     if(!player.rowCount){await client.query('ROLLBACK');return res.status(403).json({error:'Join this room first'});}
+     const score=player.rows[0].score;
+     await client.query("INSERT INTO multiplayer_game_events(room_id,user_id,event_type,payload) VALUES($1,$2,'tap',jsonb_build_object('score',$3::int))",[room.id,req.appUser.id,score]);
+     let finished=false;
+     if(score>=20){
+       await client.query("UPDATE multiplayer_game_rooms SET status='finished',finished_at=now() WHERE id=$1 AND status='active'",[room.id]);
+       await client.query("INSERT INTO multiplayer_game_events(room_id,user_id,event_type,payload) VALUES($1,$2,'game_finished',jsonb_build_object('winnerScore',$3::int))",[room.id,req.appUser.id,score]);
+       finished=true;
+     }
+     await client.query('COMMIT');res.json({score,finished,target:20});
+   }catch(e){await client.query('ROLLBACK').catch(()=>{});console.error(e);res.status(500).json({error:'Game action failed'});}
+   finally{client.release();}
  });
  app.post('/api/multiplayer/rooms/:id/leave', auth, requireAppUser, async(req,res)=>{
    try{await pool.query('UPDATE multiplayer_game_players SET left_at=now(),ready=false WHERE room_id=$1 AND user_id=$2 AND left_at IS NULL',[req.params.id,req.appUser.id]);res.json({status:'left'});}

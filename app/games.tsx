@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet, StatusBar } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet, StatusBar, Alert } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -27,7 +27,7 @@ const tools:Tile[] = [
 function GameTile({item}:{item:Tile}) {
  const playable = item.name === 'LuckyFruit' || item.name === 'GiftWheel';
  const slug = item.name === 'LuckyFruit' ? 'luckyfruit' : 'giftwheel';
- return <TouchableOpacity activeOpacity={0.85} style={s.tile} onPress={()=>playable ? router.push(('/game/'+slug) as any) : router.push('/game/luckyfruit' as any)}>
+ return <TouchableOpacity activeOpacity={0.85} style={s.tile} onPress={()=>playable ? router.push(('/game/'+slug) as any) : Alert.alert(item.name,'This game is in the catalogue. Its dedicated game server and rules are not connected yet.')}>
   <View style={[s.art,{backgroundColor:item.color}]}><Ionicons name={item.icon} size={30} color="#FFF0B6"/></View>
   <Text numberOfLines={2} style={s.tileName}>{item.name}</Text>
  </TouchableOpacity>;

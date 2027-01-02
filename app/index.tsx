@@ -71,6 +71,14 @@ export default function Home() {
           <Ionicons name="chevron-forward" size={18} color={C.gold} />
         </TouchableOpacity>
 
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.categoryRow}>
+          {['Hot','Live','Popular','Gaming','Music','Friends'].map((item, index) => (
+            <TouchableOpacity key={item} onPress={() => go('/rooms')} style={[s.categoryChip, index === 0 && s.categoryActive]}>
+              <Text style={[s.categoryText, index === 0 && s.categoryTextActive]}>{item === 'Hot' ? '🔥 ' : ''}{item}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+
         <View style={s.shortcuts}>
           <Shortcut icon="diamond" label="VIP" hot onPress={() => go('/vip')} />
           <Shortcut icon="gift" label="Gifts" onPress={() => go('/rooms')} />
@@ -81,7 +89,7 @@ export default function Home() {
         </View>
 
         <View style={s.sectionHead}>
-          <Text style={s.sectionTitle}>🔥 Popular Rooms</Text>
+          <Text style={s.sectionTitle}>✨ Featured Communities</Text>
           <TouchableOpacity onPress={() => go('/rooms')}><Text style={s.seeAll}>See All  ›</Text></TouchableOpacity>
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.roomRow}>
@@ -92,7 +100,7 @@ export default function Home() {
 
         <View style={s.sectionHead}>
           <Text style={s.sectionTitle}>🎮 Lucky Games</Text>
-          <TouchableOpacity onPress={() => go('/games')}><Text style={s.seeAll}>All 21  ›</Text></TouchableOpacity>
+          <TouchableOpacity onPress={() => go('/games')}><Text style={s.seeAll}>Explore  ›</Text></TouchableOpacity>
         </View>
         <View style={s.games}>
           {[
@@ -142,6 +150,11 @@ const s = StyleSheet.create({
   heroBottom: { position: 'absolute', right: 13, bottom: 12, color: '#E2B8FF', fontSize: 7, letterSpacing: 0.7 },
   notice: { minHeight: 43, borderRadius: 22, borderWidth: 1, borderColor: C.line, backgroundColor: '#160C22', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 8, marginBottom: 14 },
   noticeText: { color: C.white, fontSize: 9, flex: 1 },
+  categoryRow: { gap: 8, paddingBottom: 15, paddingTop: 1 },
+  categoryChip: { paddingHorizontal: 15, paddingVertical: 9, borderRadius: 18, backgroundColor: '#191321', borderWidth: 1, borderColor: '#45304F' },
+  categoryActive: { backgroundColor: '#8B25D1', borderColor: '#C77AFF' },
+  categoryText: { color: '#C5B7D0', fontSize: 10, fontWeight: '800' },
+  categoryTextActive: { color: '#FFFFFF' },
   shortcuts: { flexDirection: 'row', justifyContent: 'space-between', gap: 6, marginBottom: 20 },
   shortcut: { flex: 1, minHeight: 83, backgroundColor: C.panel, borderRadius: 15, borderWidth: 1, borderColor: '#43205C', alignItems: 'center', justifyContent: 'center', paddingTop: 9, paddingBottom: 7 },
   shortcutLabel: { color: C.white, fontWeight: '800', fontSize: 9, marginTop: 6 },

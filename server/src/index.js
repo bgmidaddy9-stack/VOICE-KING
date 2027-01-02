@@ -900,8 +900,122 @@ app.get('/api/messages', auth, requireAppUser, async (req,res) => {
   } catch(e) { console.error(e); res.status(500).json({error:'Unable to load conversations'}); }
 });
 
+
+const weekStartUtc = (date = new Date()) => {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+};
+
+// Weekly Royal Champions: points come only from trusted game services signing events.
+app.get('/api/leaderboard/weekly', auth, requireAppUser, async (_req,res) => {
+  try {
+    const week = weekStartUtc();
+    const result = await pool.query(`SELECT p.user_id AS "userId",
+      COALESCE(NULLIF(up.display_name,''),'VOICE KING MEMBER') AS "displayName",
+      up.avatar_url AS "avatarUrl",p.points,
+      ROW_NUMBER() OVER (ORDER BY p.points DESC,p.updated_at ASC,p.user_id ASC)::int AS rank,
+      CASE WHEN ROW_NUMBER() OVER (ORDER BY p.points DESC,p.updated_at ASC,p.user_id ASC)=1 THEN 'Royal Champion'
+           WHEN ROW_NUMBER() OVER (ORDER BY p.points DESC,p.updated_at ASC,p.user_id ASC)<=3 THEN 'Royal Elite'
+           ELSE 'Royal Star' END AS title
+      FROM leaderboard_weekly_points p JOIN user_profiles up ON up.user_id=p.user_id
+      WHERE p.week_start=$1::date AND p.points>0
+      ORDER BY p.points DESC,p.updated_at ASC,p.user_id ASC LIMIT 100`,[week]);
+    const config = await pool.query("SELECT value FROM pricing_settings WHERE setting_key='royal_champions_rewards' LIMIT 1");
+    res.set('Cache-Control','no-store').json({weekStart:week,entries:result.rows,rewards:Array.isArray(config.rows[0]?.value)?config.rows[0].value:[]});
+  } catch(e) { console.error('Leaderboard read failed:',e.message); res.status(500).json({error:'Unable to load weekly leaderboard'}); }
+});
+
+// This endpoint is for trusted game servers only. Never expose the signing secret in the mobile app.
+app.post('/api/internal/leaderboard/score', async (req,res) => {
+  const secret=process.env.LEADERBOARD_EVENT_SECRET;
+  if (!secret) return res.status(503).json({error:'Leaderboard scoring is not configured'});
+  const userId=String(req.body?.userId||''),eventId=String(req.body?.eventId||''),game=String(req.body?.game||'');
+  const points=Number(req.body?.points),occurredAt=String(req.body?.occurredAt||'');
+  const payload=[userId,eventId,game,String(points),occurredAt].join(':');
+  const received=String(req.headers['x-vk-event-signature']||'');
+  const expected=createHmac('sha256',secret).update(payload).digest('hex');
+  if (!validHexSignature(expected,received)) return res.status(401).json({error:'Invalid game event signature'});
+  if (!uuidPattern.test(userId)||!uuidPattern.test(eventId)||! /^[a-z0-9_-]{2,40}$/i.test(game)||!Number.isSafeInteger(points)||points<1||points>10000||!Number.isFinite(Date.parse(occurredAt))||Math.abs(Date.now()-Date.parse(occurredAt))>5*60*1000)
+    return res.status(400).json({error:'Invalid score event'});
+  try {
+    const active=await pool.query("SELECT 1 FROM app_users WHERE id=$1 AND status='active'",[userId]);
+    if (!active.rowCount) return res.status(404).json({error:'Active player not found'});
+    const week=weekStartUtc(new Date(occurredAt));
+    const inserted=await pool.query(`INSERT INTO leaderboard_score_events(event_id,user_id,game,points,occurred_at,week_start)
+      VALUES($1,$2,$3,$4,$5,$6::date) ON CONFLICT(event_id) DO NOTHING RETURNING event_id`,[eventId,userId,game,points,occurredAt,week]);
+    if (!inserted.rowCount) return res.json({status:'duplicate_event'});
+    await pool.query(`INSERT INTO leaderboard_weekly_points(user_id,week_start,points)
+      VALUES($1,$2::date,$3) ON CONFLICT(user_id,week_start) DO UPDATE
+      SET points=leaderboard_weekly_points.points+EXCLUDED.points,updated_at=now()`,[userId,week,points]);
+    res.status(201).json({status:'recorded',weekStart:week});
+  } catch(e) { console.error('Leaderboard score write failed:',e.message); res.status(500).json({error:'Unable to record score'}); }
+});
+
+app.post('/api/owner/leaderboard/settle', auth, async (req,res) => {
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const actor=await loadUser(client,req.identity);
+    if (!actor||actor.role_key!=='main_owner'||actor.status!=='active') { await client.query('ROLLBACK'); return res.status(403).json({error:'Main Owner only'}); }
+    const week=String(req.body?.weekStart||weekStartUtc(new Date(Date.now()-7*86400000)));
+    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(week)) { await client.query('ROLLBACK'); return res.status(400).json({error:'Invalid weekStart'}); }
+    const cfg=await client.query("SELECT value FROM pricing_settings WHERE setting_key='royal_champions_rewards' LIMIT 1");
+    const rewards=Array.isArray(cfg.rows[0]?.value)?cfg.rows[0].value:[];
+    const top=await client.query(`SELECT p.user_id,p.points FROM leaderboard_weekly_points p
+      WHERE p.week_start=$1::date AND p.points>0 ORDER BY p.points DESC,p.updated_at ASC,p.user_id ASC LIMIT 5 FOR UPDATE`,[week]);
+    const paid=[];
+    for(let i=0;i<top.rows.length;i++){
+      const coins=Number(rewards[i]?.coins||0);
+      if(!Number.isSafeInteger(coins)||coins<0||coins>1000000) throw new Error('Invalid reward configuration for rank '+(i+1));
+      const entry=top.rows[i];
+      const payout=await client.query(`INSERT INTO leaderboard_payouts(week_start,user_id,rank,points,coins)
+        VALUES($1::date,$2,$3,$4,$5) ON CONFLICT(week_start,rank) DO NOTHING RETURNING id`,[week,entry.user_id,i+1,entry.points,coins]);
+      if(!payout.rowCount) continue;
+      if(coins>0){
+        await client.query('INSERT INTO wallets(user_id,coin_balance) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET coin_balance=wallets.coin_balance+EXCLUDED.coin_balance,updated_at=now()',[entry.user_id,coins]);
+        await client.query("INSERT INTO coin_transactions(user_id,amount,transaction_type,reference_id,idempotency_key,metadata) VALUES($1,$2,'bonus',$3,$4,$5::jsonb)",[entry.user_id,coins,payout.rows[0].id,'royal-champions:'+week+':'+(i+1),JSON.stringify({week_start:week,rank:i+1,points:entry.points})]);
+      }
+      paid.push({rank:i+1,userId:entry.user_id,points:entry.points,coins});
+    }
+    await client.query('COMMIT');
+    res.json({status:'settled',weekStart:week,payouts:paid});
+  } catch(e) { await client.query('ROLLBACK').catch(()=>{}); console.error('Leaderboard settlement failed:',e.message); res.status(500).json({error:'Unable to settle weekly rewards'}); }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT || 3000);
-pool.query(`CREATE TABLE IF NOT EXISTS public.user_bans (
+pool.query(`
+CREATE TABLE IF NOT EXISTS public.leaderboard_score_events (
+  event_id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES public.app_users(id) ON DELETE CASCADE,
+  game text NOT NULL,
+  points integer NOT NULL CHECK(points BETWEEN 1 AND 10000),
+  occurred_at timestamptz NOT NULL,
+  week_start date NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_leaderboard_score_week ON public.leaderboard_score_events(week_start,user_id);
+CREATE TABLE IF NOT EXISTS public.leaderboard_weekly_points (
+  user_id uuid NOT NULL REFERENCES public.app_users(id) ON DELETE CASCADE,
+  week_start date NOT NULL,
+  points bigint NOT NULL DEFAULT 0 CHECK(points>=0),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(user_id,week_start)
+);
+CREATE INDEX IF NOT EXISTS idx_leaderboard_weekly_rank ON public.leaderboard_weekly_points(week_start,points DESC);
+CREATE TABLE IF NOT EXISTS public.leaderboard_payouts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  week_start date NOT NULL,
+  user_id uuid NOT NULL REFERENCES public.app_users(id) ON DELETE CASCADE,
+  rank integer NOT NULL CHECK(rank BETWEEN 1 AND 5),
+  points bigint NOT NULL,
+  coins bigint NOT NULL CHECK(coins>=0),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(week_start,rank),
+  UNIQUE(week_start,user_id)
+);
+\nCREATE TABLE IF NOT EXISTS public.user_bans (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES public.app_users(id) ON DELETE CASCADE,
   banned_by uuid NOT NULL REFERENCES public.app_users(id),

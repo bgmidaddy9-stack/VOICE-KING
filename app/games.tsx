@@ -1,16 +1,56 @@
-import React,{useMemo,useState} from 'react';
-import {View,Text,TouchableOpacity,ScrollView,StyleSheet,StatusBar} from 'react-native';
-import {router} from 'expo-router';
-const gold='#E9C36A',muted='#A99FB8';
-const empty=Array(9).fill('');
-export default function Games(){
- const [board,setBoard]=useState<string[]>(empty),[turn,setTurn]=useState('X'),[score,setScore]=useState({X:0,O:0});
- const winner=useMemo(()=>{const lines=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];for(const [a,b,c] of lines)if(board[a]&&board[a]===board[b]&&board[b]===board[c])return board[a];return board.every(Boolean)?'DRAW':''},[board]);
- function play(i:number){if(board[i]||winner)return;const next=[...board];next[i]=turn;setBoard(next);const lines=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];const won=lines.some(([a,b,c])=>next[a]&&next[a]===next[b]&&next[b]===next[c]);if(won)setScore(s=>({...s,[turn]:s[turn as 'X'|'O']+1}));else setTurn(turn==='X'?'O':'X');}
- function reset(){setBoard(empty);setTurn('X');}
- return <View style={s.root}><StatusBar barStyle="light-content"/><ScrollView contentContainerStyle={s.wrap}><TouchableOpacity onPress={()=>router.back()}><Text style={s.back}>‹  BACK TO KINGDOM</Text></TouchableOpacity><View style={s.hero}><Text style={s.crown}>♛</Text><Text style={s.title}>ROYAL GAME HALL</Text><Text style={s.sub}>PLAY · COMPETE · CONNECT</Text><Text style={s.note}>Choose a game and bring your friends into the fun.</Text></View>
- <Text style={s.section}>QUICK PLAY</Text><View style={s.gameCard}><Text style={s.gameIcon}>✕  ○</Text><View style={{flex:1}}><Text style={s.gameTitle}>TIC TAC TOE</Text><Text style={s.gameSub}>Two-player practice on this device</Text></View><Text style={s.live}>READY</Text></View>
- <View style={s.panel}><View style={s.row}><Text style={s.panelTitle}>TIC TAC TOE</Text><Text style={s.turn}>TURN {turn}</Text></View><View style={s.scoreRow}><Text style={s.score}>X  {score.X}</Text><Text style={s.score}>O  {score.O}</Text></View><View style={s.grid}>{board.map((v,i)=><TouchableOpacity key={i} onPress={()=>play(i)} style={s.cell}><Text style={[s.cellText,{color:v==='X'?gold:'#D6B8F4'}]}>{v}</Text></TouchableOpacity>)}</View><Text style={s.result}>{winner?(winner==='DRAW'?'IT’S A DRAW':winner+' WINS THE ROUND'):('PLAYER '+turn+' · YOUR MOVE')}</Text><TouchableOpacity onPress={reset} style={s.reset}><Text style={s.resetText}>{winner?'PLAY AGAIN':'RESET ROUND'}</Text></TouchableOpacity></View>
- <Text style={s.section}>ROOM PARTY GAMES</Text>{[{icon:'🎲',name:'LUDO ROYALE',desc:'Room-based multiplayer board game'},{icon:'🃏',name:'CARD TABLE',desc:'Play cards with your room friends'},{icon:'🏁',name:'RACE ARENA',desc:'Fast friendly room competitions'}].map(g=><View key={g.name} style={s.gameCard}><Text style={s.gameIcon}>{g.icon}</Text><View style={{flex:1}}><Text style={s.gameTitle}>{g.name}</Text><Text style={s.gameSub}>{g.desc}</Text></View><Text style={s.soon}>COMING</Text></View>)}<Text style={s.footer}>Multiplayer room games require their game servers and sync services; these are not enabled in this build yet.</Text></ScrollView></View>
+import React from 'react';
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet, StatusBar, Alert } from 'react-native';
+import { router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+
+const C = { bg:'#090610', panel:'#171020', gold:'#F3C95E', white:'#FFF9FF', muted:'#B8AFC1', purple:'#8E36D6', line:'#3E2854' };
+
+type Tile = { name:string; icon:keyof typeof Ionicons.glyphMap; color:string; note?:string };
+const lucky:Tile[] = [
+ {name:'Lucky77 Pro',icon:'sparkles',color:'#6B1B32'}, {name:'GreedyBaby',icon:'happy',color:'#6A2B51'},
+ {name:'LuckyFruit',icon:'nutrition',color:'#8A3A1D'}, {name:'GiftWheel',icon:'sync-circle',color:'#6B3D16'},
+ {name:'Greedy Star',icon:'star',color:'#53317E'}, {name:'Lucky Crash',icon:'flash',color:'#873026'},
+ {name:'Lucky777',icon:'trophy',color:'#6B252C'}, {name:'CrashRocket',icon:'rocket',color:'#214D70'},
+ {name:'Super Gems',icon:'diamond',color:'#237247'}, {name:'Original 777',icon:'albums',color:'#672E69'},
+ {name:'MegaJackpot',icon:'gift',color:'#8A3C28'}, {name:'DragonVSTiger',icon:'flame',color:'#8B2B18'}
+];
+const party:Tile[] = [
+ {name:'Lucky Bag',icon:'gift',color:'#A52C24'}, {name:'Video/Music',icon:'videocam',color:'#622A8B'},
+ {name:'PK',icon:'people',color:'#1E5B9A'}, {name:'Super Winner',icon:'disc',color:'#7540A1'}
+];
+const tools:Tile[] = [
+ {name:'Music',icon:'musical-notes',color:'#2A6C86'}, {name:'Store',icon:'storefront',color:'#98713B'},
+ {name:'Effect',icon:'color-wand',color:'#5844A0'}, {name:'My Items',icon:'shirt',color:'#7745A1'},
+ {name:'Clean Chat',icon:'brush',color:'#3D805B'}
+];
+
+function GameTile({item}:{item:Tile}) {
+ return <TouchableOpacity activeOpacity={0.85} style={s.tile} onPress={()=>Alert.alert(item.name,'This feature is listed in the VOICE KING game catalogue. Its live game service is not connected yet, so it cannot start a real match in this build.')}>
+  <View style={[s.art,{backgroundColor:item.color}]}><Ionicons name={item.icon} size={30} color="#FFF0B6"/></View>
+  <Text numberOfLines={2} style={s.tileName}>{item.name}</Text>
+ </TouchableOpacity>;
 }
-const s=StyleSheet.create({root:{flex:1,backgroundColor:'#090710'},wrap:{padding:17,paddingBottom:40},back:{color:'#C6A76A',fontWeight:'900',fontSize:10,letterSpacing:1,marginTop:28,marginBottom:16},hero:{backgroundColor:'#1B1426',borderWidth:1,borderColor:'#80633A',borderRadius:22,padding:23,alignItems:'center',marginBottom:22},crown:{fontSize:34,color:gold},title:{color:'#F8F0E4',fontSize:20,fontWeight:'900',letterSpacing:2,marginTop:8},sub:{color:gold,fontSize:8,fontWeight:'900',letterSpacing:2,marginTop:7},note:{color:muted,fontSize:10,textAlign:'center',marginTop:12},section:{color:'#F8F0E4',fontSize:11,fontWeight:'900',letterSpacing:1.5,marginBottom:10,marginTop:8},gameCard:{backgroundColor:'#17121F',borderWidth:1,borderColor:'#57442F',borderRadius:15,padding:13,flexDirection:'row',alignItems:'center',gap:12,marginBottom:9},gameIcon:{fontSize:24,color:gold,width:40,textAlign:'center'},gameTitle:{color:'#F8F0E4',fontSize:11,fontWeight:'900',letterSpacing:1},gameSub:{color:muted,fontSize:9,marginTop:4},live:{color:'#8DE0B2',fontSize:8,fontWeight:'900'},soon:{color:gold,fontSize:8,fontWeight:'900'},panel:{backgroundColor:'#171323',borderWidth:1,borderColor:'#80633A',borderRadius:19,padding:15,marginVertical:12,alignItems:'center'},row:{width:'100%',flexDirection:'row',justifyContent:'space-between',alignItems:'center'},panelTitle:{color:'#F8F0E4',fontSize:12,fontWeight:'900',letterSpacing:1},turn:{color:gold,fontSize:9,fontWeight:'900'},scoreRow:{width:'70%',flexDirection:'row',justifyContent:'space-around',marginVertical:12},score:{color:gold,fontWeight:'900',fontSize:14},grid:{width:246,height:246,flexDirection:'row',flexWrap:'wrap',gap:6},cell:{width:78,height:78,backgroundColor:'#292033',borderRadius:12,borderWidth:1,borderColor:'#57442F',alignItems:'center',justifyContent:'center'},cellText:{fontSize:35,fontWeight:'900'},result:{color:'#E8DDF0',fontSize:10,fontWeight:'900',letterSpacing:1,marginTop:16},reset:{backgroundColor:gold,borderRadius:10,paddingVertical:12,paddingHorizontal:25,marginTop:13},resetText:{color:'#21172A',fontSize:9,fontWeight:'900',letterSpacing:1},footer:{color:'#8F829B',fontSize:9,lineHeight:15,textAlign:'center',marginTop:14}});
+function Section({title,items}:{title:string;items:Tile[]}) {
+ return <View style={s.section}><View style={s.sectionHead}><Text style={s.sectionTitle}>{title}</Text><Text style={s.count}>{items.length} ITEMS</Text></View><View style={s.grid}>{items.map(item=><GameTile key={item.name} item={item}/>)}</View></View>;
+}
+export default function Games() {
+ return <View style={s.root}><StatusBar barStyle="light-content" backgroundColor={C.bg}/><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.content}>
+  <TouchableOpacity onPress={()=>router.back()} style={s.back}><Ionicons name="chevron-back" size={19} color={C.gold}/><Text style={s.backText}>BACK</Text></TouchableOpacity>
+  <View style={s.hero}><View style={s.heroIcon}><Ionicons name="game-controller" size={29} color={C.gold}/></View><View style={{flex:1}}><Text style={s.brand}>VOICE KING <Text style={{color:C.gold}}>GAMES</Text></Text><Text style={s.subtitle}>PLAY • CONNECT • ENJOY</Text></View><Ionicons name="sparkles" size={25} color={C.gold}/></View>
+  <View style={s.notice}><Ionicons name="information-circle" size={17} color={C.gold}/><Text style={s.noticeText}>Game catalogue based on your Yari reference. Live game servers are still being integrated; no coins will be charged from these tiles.</Text></View>
+  <Section title="LUCKY GAMES" items={lucky}/>
+  <Section title="PARTY GAME" items={party}/>
+  <Section title="TOOLS" items={tools}/>
+  <Text style={s.footer}>VOICE KING • ROYAL GAME ZONE</Text>
+ </ScrollView></View>;
+}
+const s=StyleSheet.create({
+ root:{flex:1,backgroundColor:C.bg},content:{paddingHorizontal:15,paddingTop:15,paddingBottom:36},
+ back:{flexDirection:'row',alignItems:'center',alignSelf:'flex-start',marginTop:22,marginBottom:14},backText:{color:C.gold,fontSize:10,fontWeight:'900',letterSpacing:1},
+ hero:{flexDirection:'row',alignItems:'center',gap:11,padding:14,borderRadius:18,backgroundColor:'#1D102B',borderWidth:1,borderColor:'#75419B',marginBottom:12},
+ heroIcon:{width:48,height:48,borderRadius:15,backgroundColor:'#39204F',alignItems:'center',justifyContent:'center'},brand:{color:C.white,fontSize:17,fontWeight:'900',letterSpacing:1},subtitle:{color:C.gold,fontSize:8,fontWeight:'800',letterSpacing:1.5,marginTop:4},
+ notice:{flexDirection:'row',alignItems:'flex-start',gap:8,padding:11,borderRadius:12,backgroundColor:'#20172A',borderWidth:1,borderColor:'#58402C',marginBottom:18},noticeText:{color:'#D8CCDF',fontSize:9,lineHeight:14,flex:1},
+ section:{marginBottom:19},sectionHead:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:11},sectionTitle:{color:C.white,fontSize:15,fontWeight:'900'},count:{color:C.gold,fontSize:8,fontWeight:'900',letterSpacing:1},
+ grid:{flexDirection:'row',flexWrap:'wrap',justifyContent:'flex-start',rowGap:14},tile:{width:'25%',alignItems:'center',paddingHorizontal:3},art:{width:62,height:62,borderRadius:17,alignItems:'center',justifyContent:'center',borderWidth:1,borderColor:'#FFFFFF30'},tileName:{color:'#E9E1EE',fontSize:9,textAlign:'center',marginTop:7,minHeight:25,fontWeight:'700'},
+ footer:{color:'#776A83',fontSize:8,textAlign:'center',letterSpacing:1.5,marginTop:8}
+});

@@ -1061,6 +1061,13 @@ app.post('/api/owner/leaderboard/settle', auth, async (req,res) => {
      await client.query('COMMIT');res.status(201).json({room});
    } catch(e){await client.query('ROLLBACK').catch(()=>{});console.error(e);res.status(500).json({error:'Unable to create game room'});} finally{client.release();}
  });
+ app.get('/api/multiplayer/rooms', auth, requireAppUser, async(req,res)=>{
+   const game=String(req.query.game||'');
+   try{
+     const q=await pool.query("SELECT r.id,r.game_key,r.title,r.status,r.max_players,r.created_at,count(p.user_id)::int AS player_count FROM multiplayer_game_rooms r LEFT JOIN multiplayer_game_players p ON p.room_id=r.id AND p.left_at IS NULL WHERE r.status='waiting' AND ($1='' OR r.game_key=$1) GROUP BY r.id ORDER BY r.created_at DESC LIMIT 40",[game]);
+     res.set('Cache-Control','no-store').json({rooms:q.rows});
+   }catch(e){console.error(e);res.status(500).json({error:'Unable to list game rooms'});}
+ });
  app.post('/api/multiplayer/rooms/:id/join', auth, requireAppUser, async(req,res)=>{
    const client=await pool.connect(); try { await client.query('BEGIN');
      const room=(await client.query("SELECT * FROM multiplayer_game_rooms WHERE id=$1 AND status IN ('waiting','active') FOR UPDATE",[req.params.id])).rows[0];

@@ -301,8 +301,9 @@ app.post('/api/rooms/:id/seats/:seat/take', auth, requireAppUser, async (req,res
   const client=await pool.connect();
   try {
     await client.query('BEGIN');
-    const room=(await client.query("SELECT id FROM rooms WHERE id=$1 AND status='live' FOR UPDATE",[req.params.id])).rows[0];
+    const room=(await client.query("SELECT id,max_participants FROM rooms WHERE id=$1 AND status='live' FOR UPDATE",[req.params.id])).rows[0];
     if (!room) { await client.query('ROLLBACK'); return res.status(404).json({error:'Room not found'}); }
+    if (seat>Number(room.max_participants)) { await client.query('ROLLBACK'); return res.status(400).json({error:'This room has only '+room.max_participants+' seats'}); }
     const member=(await client.query("SELECT 1 FROM room_members WHERE room_id=$1 AND user_id=$2 AND left_at IS NULL FOR UPDATE",[room.id,req.appUser.id])).rowCount;
     if (!member) { await client.query('ROLLBACK'); return res.status(403).json({error:'Join the room before taking a seat'}); }
     const occupied=(await client.query("SELECT user_id FROM room_members WHERE room_id=$1 AND seat_no=$2 AND left_at IS NULL",[room.id,seat])).rows[0];

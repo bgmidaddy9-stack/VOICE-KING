@@ -26,9 +26,8 @@ const tools:Tile[] = [
 ];
 
 function GameTile({item}:{item:Tile}) {
- const playable = item.name === 'LuckyFruit' || item.name === 'GiftWheel' || item.name === 'Royal Quiz';
- const slug = item.name === 'LuckyFruit' ? 'luckyfruit' : item.name === 'GiftWheel' ? 'giftwheel' : 'royalquiz';
- return <TouchableOpacity activeOpacity={0.85} style={s.tile} onPress={()=>playable ? router.push(('/game/'+slug) as any) : Alert.alert(item.name,'This game is in the catalogue. Its dedicated game server and rules are not connected yet.')}>
+ const slug = item.name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+ return <TouchableOpacity activeOpacity={0.85} style={s.tile} onPress={()=>router.push(('/game/'+slug) as any)}>
   <View style={[s.art,{backgroundColor:item.color}]}><Ionicons name={item.icon} size={30} color="#FFF0B6"/></View>
   <Text numberOfLines={2} style={s.tileName}>{item.name}</Text>
  </TouchableOpacity>;
@@ -40,7 +39,7 @@ export default function Games() {
  return <View style={s.root}><StatusBar barStyle="light-content" backgroundColor={C.bg}/><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.content}>
   <TouchableOpacity onPress={()=>router.back()} style={s.back}><Ionicons name="chevron-back" size={19} color={C.gold}/><Text style={s.backText}>BACK</Text></TouchableOpacity>
   <View style={s.hero}><View style={s.heroIcon}><Ionicons name="game-controller" size={29} color={C.gold}/></View><View style={{flex:1}}><Text style={s.brand}>VOICE KING <Text style={{color:C.gold}}>GAMES</Text></Text><Text style={s.subtitle}>PLAY • CONNECT • ENJOY</Text></View><Ionicons name="sparkles" size={25} color={C.gold}/></View>
-  <View style={s.notice}><Ionicons name="information-circle" size={17} color={C.gold}/><Text style={s.noticeText}>Royal Quiz is a server-verified skill game that awards weekly ranking points. Lucky Fruit and Gift Wheel are free practice-only. Other catalogue titles are not playable yet.</Text></View>
+  <View style={s.notice}><Ionicons name="information-circle" size={17} color={C.gold}/><Text style={s.noticeText}>All catalogue games open in free practice mode. Royal Quiz is server-scored; other games do not wager or award wallet coins. Party titles currently use local practice, not live multiplayer.</Text></View>
   <Section title="LUCKY GAMES" items={lucky}/>
   <Section title="PARTY GAME" items={party}/>
   <Section title="TOOLS" items={tools}/>

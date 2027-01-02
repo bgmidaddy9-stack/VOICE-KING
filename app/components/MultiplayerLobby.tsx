@@ -29,16 +29,18 @@ export default function MultiplayerLobby({gameKey,title}:{gameKey:string;title:s
  const create=()=>run(async()=>{const d=await request('/api/multiplayer/rooms','POST',{game:gameKey,maxPlayers:Number(maxPlayers)});setRoom(d);await refresh();});
  const join=(id:string)=>run(async()=>{const d=await request('/api/multiplayer/rooms/'+id+'/join','POST',{});setRoom(d);await refreshState(id);});
  const ready=()=>run(async()=>{const id=room?.room?.id||room?.id;if(!id)return;await request('/api/multiplayer/rooms/'+id+'/ready','POST',{ready:true});await refreshState(id);});
+ const tap=()=>run(async()=>{const id=room?.room?.id||room?.id;if(!id)return;await request('/api/multiplayer/rooms/'+id+'/action','POST',{});await refreshState(id);});
  const current=room?.room||room;
  const players=room?.players||current?.players||[];
+ const myPlayer=players.find((p:any)=>p.user_id===room?.me?.user_id);
  return <View style={s.card}>
   <Text style={s.heading}>♛ LIVE MULTIPLAYER · {title}</Text>
   <Text style={s.note}>Online room lobby · practice points only · no coin wagers</Text>
   {current?.id?<View style={s.room}>
    <Text style={s.roomTitle}>ROOM CONNECTED</Text>
    <Text style={s.meta}>Room: {String(current.id).slice(0,8)} · {players.length}/{current.max_players||4} players</Text>
-   {players.map((p:any,i:number)=><Text key={p.user_id||i} style={s.player}>♟ {p.display_name||p.name||'Player'} {p.ready?'· READY':''}</Text>)}
-   <TouchableOpacity disabled={busy} onPress={ready} style={s.button}><Text style={s.buttonText}>I'M READY</Text></TouchableOpacity>
+   {players.map((p:any,i:number)=><Text key={p.user_id||i} style={s.player}>♟ {p.display_name||p.name||'Player'} · {p.score||0}/20 taps {p.ready?'· READY':''}</Text>)}
+   {current.status==='active'?<><Text style={s.meta}>LIVE TAP RACE · First player to 20 taps wins.</Text><TouchableOpacity disabled={busy} onPress={tap} style={s.button}><Text style={s.buttonText}>TAP TO SCORE +1</Text></TouchableOpacity></>:current.status==='finished'?<Text style={s.roomTitle}>MATCH FINISHED</Text>:<TouchableOpacity disabled={busy} onPress={ready} style={s.button}><Text style={s.buttonText}>I'M READY</Text></TouchableOpacity>}
   </View>:<>
    <View style={s.row}><Text style={s.meta}>Players per room</Text><TextInput value={maxPlayers} onChangeText={setMaxPlayers} keyboardType="number-pad" style={s.input}/></View>
    <TouchableOpacity disabled={busy} onPress={create} style={s.button}><Text style={s.buttonText}>CREATE ONLINE ROOM</Text></TouchableOpacity>

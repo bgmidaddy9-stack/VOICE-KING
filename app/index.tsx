@@ -91,19 +91,19 @@ export default function Home() {
         </ScrollView>
 
         <View style={s.sectionHead}>
-          <Text style={s.sectionTitle}>🎮 Games Zone</Text>
-          <TouchableOpacity onPress={() => go('/rooms')}><Text style={s.seeAll}>See All  ›</Text></TouchableOpacity>
+          <Text style={s.sectionTitle}>🎮 Lucky Games</Text>
+          <TouchableOpacity onPress={() => go('/games')}><Text style={s.seeAll}>All 21  ›</Text></TouchableOpacity>
         </View>
         <View style={s.games}>
           {[
-            { name: 'BGMI', sub: 'Room', icon: 'game-controller' as const, color: '#174D75' },
-            { name: 'Ludo', sub: 'Game', icon: 'dice' as const, color: '#17613E' },
-            { name: 'Racing', sub: 'Game', icon: 'car-sport' as const, color: '#5B3219' },
-            { name: 'UNO', sub: 'Game', icon: 'albums' as const, color: '#741E30' },
+            { name: 'Lucky77 Pro', icon: 'sparkles' as const, color: '#6B1B32' },
+            { name: 'GreedyBaby', icon: 'happy' as const, color: '#6A2B51' },
+            { name: 'LuckyFruit', icon: 'nutrition' as const, color: '#8A3A1D' },
+            { name: 'GiftWheel', icon: 'sync-circle' as const, color: '#6B3D16' },
           ].map(game => (
-            <TouchableOpacity key={game.name} style={[s.gameCard, { backgroundColor: game.color }]} onPress={() => go('/rooms')}>
-              <Ionicons name={game.icon} size={30} color="#FFF0B9" />
-              <Text style={s.gameName}>{game.name}</Text><Text style={s.gameSub}>{game.sub}</Text>
+            <TouchableOpacity key={game.name} style={[s.gameCard, { backgroundColor: game.color }]} onPress={() => go('/games')}>
+              <Ionicons name={game.icon} size={27} color="#FFF0B9" />
+              <Text style={s.gameName}>{game.name}</Text><Text style={s.gameSub}>Open catalogue</Text>
             </TouchableOpacity>
           ))}
         </View>

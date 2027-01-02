@@ -966,7 +966,7 @@ app.post('/api/owner/leaderboard/settle', auth, async (req,res) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(week)) { await client.query('ROLLBACK'); return res.status(400).json({error:'Invalid weekStart'}); }
     const cfg=await client.query("SELECT value FROM pricing_settings WHERE setting_key='royal_champions_rewards' LIMIT 1");
     const rewards=Array.isArray(cfg.rows[0]?.value)?cfg.rows[0].value:[];
-    if (rewards.length<5 || rewards.slice(0,5).some(r=>!Number.isSafeInteger(Number(r?.coins))||Number(r.coins)<0||Number(r.coins)>1000000)) {
+    if (rewards.length<5 || rewards.slice(0,5).some(r=>!Number.isSafeInteger(Number(r?.coins))||Number(r.coins)<0||Number(r.coins)>10000000)) {
       await client.query('ROLLBACK');
       return res.status(409).json({error:'Configure valid Coin rewards for all five ranks before settlement'});
     }
@@ -975,7 +975,7 @@ app.post('/api/owner/leaderboard/settle', auth, async (req,res) => {
     const paid=[];
     for(let i=0;i<top.rows.length;i++){
       const coins=Number(rewards[i]?.coins||0);
-      if(!Number.isSafeInteger(coins)||coins<0||coins>1000000) throw new Error('Invalid reward configuration for rank '+(i+1));
+      if(!Number.isSafeInteger(coins)||coins<0||coins>10000000) throw new Error('Invalid reward configuration for rank '+(i+1));
       const entry=top.rows[i];
       const payout=await client.query(`INSERT INTO leaderboard_payouts(week_start,user_id,rank,points,coins)
         VALUES($1::date,$2,$3,$4,$5) ON CONFLICT(week_start,rank) DO NOTHING RETURNING id`,[week,entry.user_id,i+1,entry.points,coins]);

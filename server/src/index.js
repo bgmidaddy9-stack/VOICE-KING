@@ -1112,19 +1112,45 @@ app.post('/api/owner/leaderboard/settle', auth, async (req,res) => {
    const client=await pool.connect();
    try{
      await client.query('BEGIN');
-     const room=(await client.query("SELECT id,status FROM multiplayer_game_rooms WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+     const room=(await client.query("SELECT id,game_key,status FROM multiplayer_game_rooms WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
      if(!room||room.status!=='active'){await client.query('ROLLBACK');return res.status(409).json({error:'Game is not active yet'});}
-     const player=await client.query("UPDATE multiplayer_game_players SET score=score+1 WHERE room_id=$1 AND user_id=$2 AND left_at IS NULL RETURNING score",[room.id,req.appUser.id]);
-     if(!player.rowCount){await client.query('ROLLBACK');return res.status(403).json({error:'Join this room first'});}
-     const score=player.rows[0].score;
-     await client.query("INSERT INTO multiplayer_game_events(room_id,user_id,event_type,payload) VALUES($1,$2,'tap',jsonb_build_object('score',$3::int))",[room.id,req.appUser.id,score]);
-     let finished=false;
-     if(score>=20){
+     const player=(await client.query("SELECT score FROM multiplayer_game_players WHERE room_id=$1 AND user_id=$2 AND left_at IS NULL FOR UPDATE",[room.id,req.appUser.id])).rows[0];
+     if(!player){await client.query('ROLLBACK');return res.status(403).json({error:'Join this room first'});}
+     const move=String(req.body?.move||'');
+     const pick=(n)=>Math.floor(Math.random()*n);
+     let points=0,outcome='',eventType='round';
+     const exact=(choices)=>choices.includes(move);
+     const rules={
+       luckyfruit:()=>{if(!exact(['cherry','grapes','lemon','watermelon','orange','apple']))throw Error('Choose a fruit');const landed=['cherry','grapes','lemon','watermelon','orange','apple'][pick(6)];points=move===landed?5:1;outcome='Server fruit: '+landed;},
+       giftwheel:()=>{if(move!=='spin')throw Error('Spin the wheel');const prizes=[['GOLD',5],['CROWN',7],['STAR',3],['GIFT',4],['DIAMOND',8],['ROYAL',6]];const prize=prizes[pick(prizes.length)];points=prize[1];outcome='Wheel landed on '+prize[0];},
+       royalquiz:()=>{if(!/^[0-3]$/.test(move))throw Error('Choose an answer');const answer=String(pick(4));points=move===answer?5:0;outcome=points?'Correct answer':'Incorrect answer';},
+       'lucky77-pro':()=>{if(!/^[1-7]$/.test(move))throw Error('Pick 1 to 7');const n=String(1+pick(7));points=move===n?7:1;outcome='Lucky number: '+n;},
+       greedybaby:()=>{if(!exact(['red','blue','gold','green']))throw Error('Choose a star colour');const colour=['red','blue','gold','green'][pick(4)];points=move===colour?4:1;outcome='Golden star: '+colour;},
+       greedystar:()=>{if(!/^[1-3]$/.test(move))throw Error('Choose star 1, 2 or 3');points=Number(move)+pick(3);outcome='Star collected · '+points+' points';},
+       'lucky-crash':()=>{if(!exact(['cashout','hold']))throw Error('Choose cashout or hold');const crash=1+pick(5);points=move==='cashout'?crash:0;outcome=move==='cashout'?'Safe cashout · x'+crash:'Rocket crashed · 0 points';},
+       lucky777:()=>{if(!/^[1-7]$/.test(move))throw Error('Pick a lucky digit');const n=String(1+pick(7));points=move===n?6:0;outcome='Winning digit: '+n;},
+       crashrocket:()=>{if(!/^[1-5]$/.test(move))throw Error('Choose launch level 1 to 5');const n=String(1+pick(5));points=move===n?7:1;outcome='Server launch level: '+n;},
+       'super-gems':()=>{if(!/^[1-4]$/.test(move))throw Error('Choose gem 1 to 4');const n=String(1+pick(4));points=move===n?6:1;outcome='Hidden gem was '+n;},
+       'original-777':()=>{if(move!=='spin')throw Error('Spin the reels');const triple=pick(4)===0;points=triple?8:2;outcome=triple?'777 JACKPOT':'Mixed reels';},
+       megajackpot:()=>{if(!/^[1-3]$/.test(move))throw Error('Choose chest 1 to 3');points=1+pick(6);outcome='Chest '+move+' opened';},
+       dragonvstiger:()=>{if(!exact(['dragon','tiger']))throw Error('Choose Dragon or Tiger');const side=pick(2)?'dragon':'tiger';points=move===side?5:0;outcome='Winner: '+side;},
+       'lucky-bag':()=>{if(!/^[1-4]$/.test(move))throw Error('Choose bag 1 to 4');const bag=String(1+pick(4));points=move===bag?6:1;outcome='Lucky bag: '+bag;},
+       'video-music':()=>{if(!/^[0-3]$/.test(move))throw Error('Choose a music answer');const answer=String(pick(4));points=move===answer?5:0;outcome='Correct option: '+answer;},
+       pk:()=>{if(!exact(['rock','paper','scissors']))throw Error('Choose rock, paper or scissors');const rival=['rock','paper','scissors'][pick(3)];points=move===rival?1:((move==='rock'&&rival==='scissors')||(move==='paper'&&rival==='rock')||(move==='scissors'&&rival==='paper'))?4:0;outcome='Rival chose '+rival;},
+       'super-winner':()=>{if(!/^(?:[1-9]|10)$/.test(move))throw Error('Pick target 1 to 10');const target=String(1+pick(10));points=move===target?8:1;outcome='Winner target: '+target;}
+     };
+     const play=rules[room.game_key];if(!play){await client.query('ROLLBACK');return res.status(400).json({error:'Unsupported game'});}
+     try{play();}catch(e){await client.query('ROLLBACK');return res.status(400).json({error:e.message});}
+     const score=Number(player.score)+points;
+     await client.query("UPDATE multiplayer_game_players SET score=$3 WHERE room_id=$1 AND user_id=$2",[room.id,req.appUser.id,score]);
+     await client.query("INSERT INTO multiplayer_game_events(room_id,user_id,event_type,payload) VALUES($1,$2,$3,$4::jsonb)",[room.id,req.appUser.id,eventType,JSON.stringify({move,points,score,outcome})]);
+     const totals=await client.query("SELECT user_id,score FROM multiplayer_game_players WHERE room_id=$1 AND left_at IS NULL ORDER BY score DESC,joined_at ASC",[room.id]);
+     const finished=score>=20;
+     if(finished){
        await client.query("UPDATE multiplayer_game_rooms SET status='finished',finished_at=now() WHERE id=$1 AND status='active'",[room.id]);
-       await client.query("INSERT INTO multiplayer_game_events(room_id,user_id,event_type,payload) VALUES($1,$2,'game_finished',jsonb_build_object('winnerScore',$3::int))",[room.id,req.appUser.id,score]);
-       finished=true;
+       await client.query("INSERT INTO multiplayer_game_events(room_id,user_id,event_type,payload) VALUES($1,$2,'game_finished',$3::jsonb)",[room.id,req.appUser.id,JSON.stringify({winnerUserId:req.appUser.id,winnerScore:score})]);
      }
-     await client.query('COMMIT');res.json({score,finished,target:20});
+     await client.query('COMMIT');res.json({score,points,outcome,finished,target:20,leader:totals[0]});
    }catch(e){await client.query('ROLLBACK').catch(()=>{});console.error(e);res.status(500).json({error:'Game action failed'});}
    finally{client.release();}
  });

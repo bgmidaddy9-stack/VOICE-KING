@@ -959,7 +959,7 @@ app.post('/api/owner/leaderboard/settle', auth, async (req,res) => {
     const actor=await loadUser(client,req.identity);
     if (!actor||actor.role_key!=='main_owner'||actor.status!=='active') { await client.query('ROLLBACK'); return res.status(403).json({error:'Main Owner only'}); }
     const week=String(req.body?.weekStart||weekStartUtc(new Date(Date.now()-7*86400000)));
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(week)) { await client.query('ROLLBACK'); return res.status(400).json({error:'Invalid weekStart'}); }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(week)) { await client.query('ROLLBACK'); return res.status(400).json({error:'Invalid weekStart'}); }
     const cfg=await client.query("SELECT value FROM pricing_settings WHERE setting_key='royal_champions_rewards' LIMIT 1");
     const rewards=Array.isArray(cfg.rows[0]?.value)?cfg.rows[0].value:[];
     const top=await client.query(`SELECT p.user_id,p.points FROM leaderboard_weekly_points p

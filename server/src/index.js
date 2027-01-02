@@ -1015,7 +1015,8 @@ CREATE TABLE IF NOT EXISTS public.leaderboard_payouts (
   UNIQUE(week_start,rank),
   UNIQUE(week_start,user_id)
 );
-\nCREATE TABLE IF NOT EXISTS public.user_bans (
+
+CREATE TABLE IF NOT EXISTS public.user_bans (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES public.app_users(id) ON DELETE CASCADE,
   banned_by uuid NOT NULL REFERENCES public.app_users(id),

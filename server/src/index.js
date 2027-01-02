@@ -223,7 +223,7 @@ app.get('/api/me', auth, requireAppUser, async (req,res) => {
 // Public room discovery and creation. Voice transport is provisioned separately.
 app.get('/api/rooms', auth, requireAppUser, async (_req,res) => {
   try {
-    const result = await pool.query(`SELECT r.id,r.title,r.description,r.visibility,r.entry_fee_coins,r.max_participants,r.status,
+    const result = await pool.query(`SELECT r.id,r.title,r.description,r.visibility,r.entry_fee_coins,r.max_participants,r.room_theme,r.status,
       p.display_name AS host_name,COUNT(m.user_id)::int AS participant_count
       FROM rooms r JOIN user_profiles p ON p.user_id=r.owner_user_id
       LEFT JOIN room_members m ON m.room_id=r.id AND m.left_at IS NULL
@@ -238,12 +238,13 @@ app.post('/api/rooms', auth, requireAppUser, async (req,res) => {
   const description=String(req.body.description||'').trim().slice(0,500);
   const visibility=req.body.visibility==='private'?'private':'public';
   const max=Number(req.body.maxParticipants||12);
+  const roomTheme=['Royal','Music','Gaming','Friends','Party','VIP'].includes(req.body.roomTheme)?req.body.roomTheme:'Royal';
   const fee=Number(req.body.entryFeeCoins||0);
   if (title.length<3 || title.length>60 || !Number.isInteger(max) || max<2 || max>12 || !Number.isSafeInteger(fee) || fee<0 || fee>1000000) return res.status(400).json({error:'Invalid room settings'});
   try {
-    const created=await pool.query(`INSERT INTO rooms(owner_user_id,title,description,visibility,entry_fee_coins,max_participants)
-      VALUES($1,$2,$3,$4,$5,$6) RETURNING id,title,description,visibility,entry_fee_coins,max_participants,status,created_at`,
-      [req.appUser.id,title,description,visibility,fee,max]);
+    const created=await pool.query(`INSERT INTO rooms(owner_user_id,title,description,visibility,entry_fee_coins,max_participants,room_theme)
+      VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,title,description,visibility,entry_fee_coins,max_participants,room_theme,status,created_at`,
+      [req.appUser.id,title,description,visibility,fee,max,roomTheme]);
     await pool.query(`INSERT INTO room_members(room_id,user_id,room_role,seat_no) VALUES($1,$2,'host',1)`,[created.rows[0].id,req.appUser.id]);
     res.status(201).json({room:created.rows[0]});
   } catch(e) { console.error(e); res.status(500).json({error:'Unable to create room'}); }
@@ -290,7 +291,7 @@ app.get('/api/rooms/:id/seats', auth, requireAppUser, async (req,res) => {
     const occupied=new Map(result.rows.map(x=>[Number(x.seat_no),x]));
     const seats=Array.from({length:12},(_,i)=>({seatNo:i+1,occupied:occupied.has(i+1),...(occupied.get(i+1)||{})}));
     const mine=result.rows.find(x=>x.user_id===req.appUser.id);
-    res.set('Cache-Control','no-store').json({seats,ownSeat:mine?Number(mine.seat_no):null,maxSeats:12});
+    res.set('Cache-Control','no-store').json({seats,ownSeat:mine?Number(mine.seat_no):null,maxSeats:Number(room.max_participants||12)});
   } catch(e) { console.error(e); res.status(500).json({error:'Unable to load room seats'}); }
 });
 

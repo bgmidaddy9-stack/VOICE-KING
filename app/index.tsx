@@ -19,13 +19,13 @@ function Shortcut({ icon, label, onPress, hot = false }: { icon: keyof typeof Io
   );
 }
 
-function RoomCard({ title, subtitle, icon, listeners, tint, onPress }: { title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap; listeners: string; tint: string; onPress: () => void }) {
+function RoomCard({ title, subtitle, icon, tint, onPress }: { title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap; tint: string; onPress: () => void }) {
   return (
     <TouchableOpacity activeOpacity={0.86} style={s.roomCard} onPress={onPress}>
       <View style={[s.roomArt, { backgroundColor: tint }]}>
         <View style={s.livePill}><View style={s.liveDot} /><Text style={s.liveText}>LIVE</Text></View>
         <Ionicons name={icon} size={55} color="#F8D9FF" />
-        <View style={s.listenerPill}><Ionicons name="mic" size={12} color="#FFF" /><Text style={s.listenerText}>{listeners}</Text></View>
+        
       </View>
       <Text style={s.roomTitle}>{title}</Text>
       <Text style={s.roomSub}>{subtitle}</Text>
@@ -85,9 +85,9 @@ export default function Home() {
           <TouchableOpacity onPress={() => go('/rooms')}><Text style={s.seeAll}>See All  ›</Text></TouchableOpacity>
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.roomRow}>
-          <RoomCard title="Royal Voice" subtitle="Talk • Chill • Enjoy" icon="flame" listeners="8.5K" tint="#43105F" onPress={() => go('/rooms')} />
-          <RoomCard title="Friends Room" subtitle="Make New Friends" icon="heart" listeners="6.2K" tint="#4B174F" onPress={() => go('/rooms')} />
-          <RoomCard title="KINGDOM" subtitle="Only Real Friends" icon="crown" listeners="4.8K" tint="#26105A" onPress={() => go('/rooms')} />
+          <RoomCard title="Royal Voice" subtitle="Talk • Chill • Enjoy" icon="flame" tint="#43105F" onPress={() => go('/rooms')} />
+          <RoomCard title="Friends Room" subtitle="Make New Friends" icon="heart" tint="#4B174F" onPress={() => go('/rooms')} />
+          <RoomCard title="KINGDOM" subtitle="Only Real Friends" icon="crown" tint="#26105A" onPress={() => go('/rooms')} />
         </ScrollView>
 
         <View style={s.sectionHead}>

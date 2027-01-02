@@ -75,7 +75,7 @@ export default function Home() {
           <Shortcut icon="diamond" label="VIP" hot onPress={() => go('/vip')} />
           <Shortcut icon="gift" label="Gifts" onPress={() => go('/rooms')} />
           <Shortcut icon="people" label="Family" onPress={() => go('/friends')} />
-          <Shortcut icon="podium" label="Ranking" onPress={() => go('/profile')} />
+          <Shortcut icon="podium" label="Ranking" onPress={() => go('/leaderboard')} />
           <Shortcut icon="game-controller" label="Games" onPress={() => go('/games')} />
           <Shortcut icon="wallet" label="Wallet" onPress={() => go('/wallet')} />
         </View>

@@ -941,7 +941,9 @@ app.post('/api/games/royal-quiz/answer', auth, requireAppUser, async (req,res) =
     if(session.answered_at){await client.query('ROLLBACK');return res.status(409).json({error:'This quiz was already answered'});}
     if(new Date(session.expires_at).getTime()<Date.now()){await client.query('UPDATE royal_quiz_sessions SET answered_at=now() WHERE id=$1',[sessionId]);await client.query('COMMIT');return res.status(410).json({error:'Quiz expired. Start another round.'});}
     const correct=choice===Number(session.correct_index);
-    const points=correct?10:0;
+    const earnedToday=correct?await client.query(`SELECT COALESCE(SUM(points),0)::int AS points FROM leaderboard_score_events
+      WHERE user_id=$1 AND game='royal_quiz' AND occurred_at>=date_trunc('day',now())`,[req.appUser.id]):{rows:[{points:0}]};
+    const points=correct&&Number(earnedToday.rows[0].points)<50?10:0;
     await client.query('UPDATE royal_quiz_sessions SET answered_at=now(),selected_index=$2,awarded_points=$3 WHERE id=$1',[sessionId,choice,points]);
     if(points){
       const week=weekStartUtc();
@@ -952,7 +954,7 @@ app.post('/api/games/royal-quiz/answer', auth, requireAppUser, async (req,res) =
         SET points=leaderboard_weekly_points.points+EXCLUDED.points,updated_at=now()`,[req.appUser.id,week,points]);
     }
     await client.query('COMMIT');
-    res.json({correct,points,correctAnswer:Number(session.correct_index),message:correct?'Correct! 10 points added to your weekly ranking.':'Not quite. No points this round.'});
+    res.json({correct,points,correctAnswer:Number(session.correct_index),message:!correct?'Not quite. No points this round.':points?'Correct! 10 points added to your weekly ranking.':'Correct, but your daily Royal Quiz points limit (50) has been reached.'});
   } catch(e){await client.query('ROLLBACK').catch(()=>{});console.error('Royal Quiz answer failed:',e.message);res.status(500).json({error:'Unable to submit answer'});}
   finally{client.release();}
 });

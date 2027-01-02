@@ -1,6 +1,173 @@
-import React,{useState} from 'react';
-import {View,Text,ScrollView,TouchableOpacity,StyleSheet,StatusBar} from 'react-native';
-import {router} from 'expo-router';
-const gold='#E9C36A',muted='#A99FB8';
-export default function Home(){const [tab,setTab]=useState('Rooms');return <View style={s.root}><StatusBar barStyle="light-content"/><View style={s.header}><View><Text style={s.brand}>VOICE <Text style={{color:gold}}>KING</Text></Text><Text style={s.sub}>THE ART OF BEING HEARD</Text></View><ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.actions} contentContainerStyle={s.actionItems}><TouchableOpacity onPress={()=>router.push('/auth')} style={s.small}><Text style={s.smallText}>Sign in</Text></TouchableOpacity><TouchableOpacity onPress={()=>router.push('/admin')} style={s.small}><Text style={{color:gold,fontWeight:'800',fontSize:11}}>♛ Admin</Text></TouchableOpacity><TouchableOpacity onPress={()=>router.push('/moderation' as any)} style={s.small}><Text style={{color:gold,fontWeight:'800',fontSize:11}}>⚖ Ban</Text></TouchableOpacity><TouchableOpacity onPress={()=>router.push('/wallet' as any)} style={s.small}><Text style={{color:gold,fontWeight:'800',fontSize:11}}>◈ Wallet</Text></TouchableOpacity></ScrollView></View><ScrollView contentContainerStyle={{padding:18,paddingBottom:112}}><View style={s.hero}><View style={s.heroGlow}/><Text style={s.eyebrow}>✦  THE ROYAL SOCIAL EXPERIENCE  ✦</Text><Text style={s.heroTitle}>Your voice.{ '\n'}Your kingdom.</Text><Text style={s.heroSub}>Enter the room. Find your circle. Make every moment count.</Text><TouchableOpacity style={s.primary} onPress={()=>router.push('/rooms' as any)}><Text style={s.primaryText}>EXPLORE LIVE ROOMS  ›</Text></TouchableOpacity><View style={s.heroFoot}><View style={s.liveDot}/><Text style={s.heroFootText}>LIVE VOICE COMMUNITY</Text><Text style={s.heroFootRight}>EST. FOR CONNECTION</Text></View></View><View style={s.sectionRow}><Text style={s.section}>THE KINGDOM</Text><Text style={s.sectionHint}>DISCOVER MORE</Text></View><View style={s.tiles}><TouchableOpacity style={s.tile} onPress={()=>router.push('/rooms' as any)}><View style={s.tileTop}><Text style={s.tileIcon}>♬</Text><Text style={s.tileArrow}>↗</Text></View><Text style={s.tileTitle}>Live Rooms</Text><Text style={s.tileSub}>Join conversations live</Text></TouchableOpacity><TouchableOpacity style={s.tile} onPress={()=>router.push('/wallet' as any)}><View style={s.tileTop}><Text style={s.tileIcon}>◈</Text><Text style={s.tileArrow}>↗</Text></View><Text style={s.tileTitle}>Coin Wallet</Text><Text style={s.tileSub}>Your royal balance</Text></TouchableOpacity><View style={s.tile}><View style={s.tileTop}><Text style={s.tileIcon}>✧</Text><Text style={s.coming}>COMING SOON</Text></View><Text style={s.tileTitle}>Luxury Gifts</Text><Text style={s.tileSub}>Make moments memorable</Text></View><TouchableOpacity style={s.tile} onPress={()=>router.push('/vip' as any)}><View style={s.tileTop}><Text style={s.tileIcon}>♛</Text><Text style={s.tileArrow}>↗</Text></View><Text style={s.tileTitle}>VIP Club</Text><Text style={s.tileSub}>Unlock royal status</Text></TouchableOpacity></View><View style={s.memberCard}><Text style={s.memberTitle}>A KINGDOM BUILT AROUND YOU</Text><Text style={s.memberText}>Real-time voice rooms are ready. Gifts, animated frames and VIP rewards are the next royal upgrades.</Text></View></ScrollView><View style={s.nav}>{['Rooms','Friends','Messages','Profile'].map(t=><TouchableOpacity key={t} onPress={()=>{setTab(t);router.push((t==='Rooms'?'/rooms':t==='Friends'?'/friends':t==='Messages'?'/messages':'/profile') as any)}} style={s.navItem}><Text style={{color:tab===t?gold:muted,fontWeight:tab===t?'800':'500'}}>{t===tab?'◆  ':''}{t}</Text></TouchableOpacity>)}</View></View>}
-const s=StyleSheet.create({root:{flex:1,backgroundColor:'#090811'},header:{paddingTop:55,paddingHorizontal:16,paddingBottom:18,flexDirection:'row',justifyContent:'space-between',alignItems:'center'},brand:{fontSize:24,fontWeight:'900',letterSpacing:2.5,color:'#fff'},sub:{color:'#8D819F',fontSize:8,marginTop:4,letterSpacing:2},actions:{maxWidth:'59%',flexGrow:0,flexShrink:1},actionItems:{flexDirection:'row',alignItems:'center',gap:6,paddingRight:4},small:{backgroundColor:'#171323',padding:9,borderRadius:11,borderWidth:1,borderColor:'#57452B'},smallText:{color:'#fff',fontWeight:'800',fontSize:11},hero:{backgroundColor:'#171323',borderRadius:26,padding:22,borderWidth:1,borderColor:'#80643A',marginBottom:28,overflow:'hidden'},heroGlow:{position:'absolute',right:-70,top:-90,width:220,height:220,borderRadius:110,backgroundColor:'#3C2A3D',opacity:.6},eyebrow:{color:gold,fontSize:9,fontWeight:'900',letterSpacing:1.6},heroTitle:{color:'#fff',fontSize:35,fontWeight:'900',lineHeight:40,marginTop:18,letterSpacing:.4},heroSub:{color:'#B7AEC2',marginTop:10,fontSize:13,lineHeight:20},primary:{backgroundColor:gold,paddingVertical:14,paddingHorizontal:17,borderRadius:13,alignSelf:'flex-start',marginTop:22},primaryText:{color:'#17111D',fontWeight:'900',fontSize:11,letterSpacing:1},heroFoot:{borderTopWidth:1,borderColor:'#413448',marginTop:24,paddingTop:14,flexDirection:'row',alignItems:'center'},liveDot:{width:7,height:7,borderRadius:4,backgroundColor:'#6ED5A0',marginRight:7},heroFootText:{color:'#D7C9AE',fontSize:8,fontWeight:'900',letterSpacing:1},heroFootRight:{color:'#80758E',fontSize:7,marginLeft:'auto',letterSpacing:.8},sectionRow:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:13},section:{color:'#F7F0E5',fontSize:12,fontWeight:'900',letterSpacing:2},sectionHint:{color:'#81768D',fontSize:8,letterSpacing:1},tiles:{flexDirection:'row',flexWrap:'wrap',gap:12},tile:{width:'48%',backgroundColor:'#13101D',padding:16,borderRadius:18,borderWidth:1,borderColor:'#33283C',minHeight:124},tileTop:{flexDirection:'row',alignItems:'center',justifyContent:'space-between'},tileIcon:{fontSize:25,color:gold},tileArrow:{color:'#8D7A5A',fontSize:16},coming:{color:'#BFA36D',fontSize:7,fontWeight:'900',letterSpacing:.5},tileTitle:{color:'#F7F0E5',fontWeight:'900',marginTop:13,fontSize:14},tileSub:{color:muted,fontSize:10,marginTop:4},memberCard:{backgroundColor:'#100E18',borderWidth:1,borderColor:'#2D2537',padding:16,borderRadius:16,marginTop:20},memberTitle:{color:gold,fontSize:9,fontWeight:'900',letterSpacing:1.3},memberText:{color:'#A99FB8',fontSize:11,lineHeight:17,marginTop:7},nav:{position:'absolute',bottom:0,left:0,right:0,backgroundColor:'#100D18',paddingVertical:16,paddingBottom:27,flexDirection:'row',justifyContent:'space-around',borderTopWidth:1,borderColor:'#30263A'},navItem:{paddingHorizontal:8}});
+import React from 'react';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, StatusBar } from 'react-native';
+import { router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+
+const C = {
+  bg: '#07050D', panel: '#130B20', panel2: '#1A0D2B',
+  purple: '#9B20FF', purple2: '#6D16D9', gold: '#F4C95D',
+  white: '#FFF9FF', muted: '#B7A7C8', line: '#54217A',
+};
+
+function Shortcut({ icon, label, onPress, hot = false }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; hot?: boolean }) {
+  return (
+    <TouchableOpacity activeOpacity={0.82} style={s.shortcut} onPress={onPress}>
+      {hot ? <View style={s.hot}><Text style={s.hotText}>HOT</Text></View> : null}
+      <Ionicons name={icon} size={29} color={C.gold} />
+      <Text style={s.shortcutLabel}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function RoomCard({ title, subtitle, icon, listeners, tint, onPress }: { title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap; listeners: string; tint: string; onPress: () => void }) {
+  return (
+    <TouchableOpacity activeOpacity={0.86} style={s.roomCard} onPress={onPress}>
+      <View style={[s.roomArt, { backgroundColor: tint }]}>
+        <View style={s.livePill}><View style={s.liveDot} /><Text style={s.liveText}>LIVE</Text></View>
+        <Ionicons name={icon} size={55} color="#F8D9FF" />
+        <View style={s.listenerPill}><Ionicons name="mic" size={12} color="#FFF" /><Text style={s.listenerText}>{listeners}</Text></View>
+      </View>
+      <Text style={s.roomTitle}>{title}</Text>
+      <Text style={s.roomSub}>{subtitle}</Text>
+      <TouchableOpacity onPress={onPress} style={s.join}><Text style={s.joinText}>Join</Text><Ionicons name="chevron-forward" size={15} color="#FFF" /></TouchableOpacity>
+    </TouchableOpacity>
+  );
+}
+
+export default function Home() {
+  const go = (path: string) => router.push(path as any);
+  return (
+    <View style={s.root}>
+      <StatusBar barStyle="light-content" backgroundColor={C.bg} />
+      <View style={s.header}>
+        <View style={s.brandMark}><Ionicons name="crown" size={25} color={C.gold} /></View>
+        <View style={s.brandBlock}>
+          <Text style={s.brand}>VOICE <Text style={{ color: C.gold }}>KING</Text></Text>
+          <Text style={s.tagline}>TALK  •  CONNECT  •  ENJOY</Text>
+        </View>
+        <TouchableOpacity style={s.headerIcon} onPress={() => go('/rooms')}><Ionicons name="search" size={23} color={C.white} /></TouchableOpacity>
+        <TouchableOpacity style={s.headerIcon} onPress={() => go('/vip')}><Ionicons name="trophy" size={23} color={C.gold} /></TouchableOpacity>
+        <TouchableOpacity style={s.headerIcon} onPress={() => go('/messages')}><Ionicons name="notifications-outline" size={23} color={C.white} /></TouchableOpacity>
+      </View>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.content}>
+        <View style={s.hero}>
+          <View style={s.heroOrb1} /><View style={s.heroOrb2} />
+          <View style={s.heroCopy}>
+            <Text style={s.heroEyebrow}>✦ THE ROYAL VOICE COMMUNITY ✦</Text>
+            <Text style={s.heroTitle}>VOICE <Text style={{ color: C.gold }}>KING</Text></Text>
+            <Text style={s.heroSub}>Your voice. Your people. Your kingdom.</Text>
+            <TouchableOpacity style={s.heroButton} onPress={() => go('/rooms')}>
+              <Text style={s.heroButtonText}>EXPLORE LIVE ROOMS</Text><Ionicons name="arrow-forward" size={16} color="#170A20" />
+            </TouchableOpacity>
+          </View>
+          <View style={s.heroCrown}><Ionicons name="crown" size={76} color={C.gold} /></View>
+          <Text style={s.heroBottom}>ROYAL LIVE VOICE EXPERIENCE</Text>
+        </View>
+
+        <TouchableOpacity style={s.notice} onPress={() => go('/messages')}>
+          <Ionicons name="volume-high" size={20} color={C.gold} />
+          <Text style={s.noticeText}>Welcome to Voice King  👑  Talk Freely • Make Friends • Enjoy More...</Text>
+          <Ionicons name="chevron-forward" size={18} color={C.gold} />
+        </TouchableOpacity>
+
+        <View style={s.shortcuts}>
+          <Shortcut icon="diamond" label="VIP" hot onPress={() => go('/vip')} />
+          <Shortcut icon="gift" label="Gifts" onPress={() => go('/rooms')} />
+          <Shortcut icon="people" label="Family" onPress={() => go('/friends')} />
+          <Shortcut icon="podium" label="Ranking" onPress={() => go('/profile')} />
+          <Shortcut icon="game-controller" label="Games" onPress={() => go('/rooms')} />
+          <Shortcut icon="wallet" label="Wallet" onPress={() => go('/wallet')} />
+        </View>
+
+        <View style={s.sectionHead}>
+          <Text style={s.sectionTitle}>🔥 Popular Rooms</Text>
+          <TouchableOpacity onPress={() => go('/rooms')}><Text style={s.seeAll}>See All  ›</Text></TouchableOpacity>
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.roomRow}>
+          <RoomCard title="Royal Voice" subtitle="Talk • Chill • Enjoy" icon="flame" listeners="8.5K" tint="#43105F" onPress={() => go('/rooms')} />
+          <RoomCard title="Friends Room" subtitle="Make New Friends" icon="heart" listeners="6.2K" tint="#4B174F" onPress={() => go('/rooms')} />
+          <RoomCard title="KINGDOM" subtitle="Only Real Friends" icon="crown" listeners="4.8K" tint="#26105A" onPress={() => go('/rooms')} />
+        </ScrollView>
+
+        <View style={s.sectionHead}>
+          <Text style={s.sectionTitle}>🎮 Games Zone</Text>
+          <TouchableOpacity onPress={() => go('/rooms')}><Text style={s.seeAll}>See All  ›</Text></TouchableOpacity>
+        </View>
+        <View style={s.games}>
+          {[
+            { name: 'BGMI', sub: 'Room', icon: 'game-controller' as const, color: '#174D75' },
+            { name: 'Ludo', sub: 'Game', icon: 'dice' as const, color: '#17613E' },
+            { name: 'Racing', sub: 'Game', icon: 'car-sport' as const, color: '#5B3219' },
+            { name: 'UNO', sub: 'Game', icon: 'albums' as const, color: '#741E30' },
+          ].map(game => (
+            <TouchableOpacity key={game.name} style={[s.gameCard, { backgroundColor: game.color }]} onPress={() => go('/rooms')}>
+              <Ionicons name={game.icon} size={30} color="#FFF0B9" />
+              <Text style={s.gameName}>{game.name}</Text><Text style={s.gameSub}>{game.sub}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </ScrollView>
+
+      <View style={s.bottomNav}>
+        <TouchableOpacity style={s.navItem} onPress={() => {}}><Ionicons name="home" size={22} color={C.purple} /><Text style={[s.navText, { color: C.white }]}>Home</Text></TouchableOpacity>
+        <TouchableOpacity style={s.navItem} onPress={() => go('/rooms')}><Ionicons name="mic-outline" size={22} color={C.muted} /><Text style={s.navText}>Rooms</Text></TouchableOpacity>
+        <TouchableOpacity style={s.micButton} onPress={() => go('/rooms')}><Ionicons name="mic" size={27} color="#FFF" /></TouchableOpacity>
+        <TouchableOpacity style={s.navItem} onPress={() => go('/messages')}><Ionicons name="chatbubble-ellipses" size={22} color={C.muted} /><Text style={s.navText}>Chat</Text></TouchableOpacity>
+        <TouchableOpacity style={s.navItem} onPress={() => go('/profile')}><Ionicons name="person" size={22} color={C.muted} /><Text style={s.navText}>Profile</Text></TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: C.bg },
+  header: { paddingTop: 48, paddingHorizontal: 13, paddingBottom: 13, flexDirection: 'row', alignItems: 'center', backgroundColor: '#0C0713' },
+  brandMark: { width: 39, height: 39, borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: '#241039', alignItems: 'center', justifyContent: 'center' },
+  brandBlock: { marginLeft: 8, flex: 1 },
+  brand: { color: C.white, fontSize: 20, fontWeight: '900', letterSpacing: 1.1 },
+  tagline: { color: C.muted, fontSize: 7, letterSpacing: 1.2, marginTop: 2 },
+  headerIcon: { width: 32, alignItems: 'center', marginLeft: 5 },
+  content: { paddingHorizontal: 14, paddingTop: 8, paddingBottom: 112 },
+  hero: { minHeight: 190, borderRadius: 22, borderWidth: 1, borderColor: '#A12BFF', backgroundColor: '#210B37', overflow: 'hidden', padding: 17, justifyContent: 'center', marginBottom: 13 },
+  heroOrb1: { position: 'absolute', width: 180, height: 180, borderRadius: 90, right: -48, top: -55, backgroundColor: '#7620B5', opacity: 0.45 },
+  heroOrb2: { position: 'absolute', width: 110, height: 110, borderRadius: 55, right: 50, bottom: -75, backgroundColor: '#C12DFF', opacity: 0.2 },
+  heroCopy: { width: '75%' },
+  heroEyebrow: { color: C.gold, fontSize: 8, fontWeight: '900', letterSpacing: 1 },
+  heroTitle: { color: C.white, fontSize: 30, fontWeight: '900', marginTop: 9, letterSpacing: 0.5 },
+  heroSub: { color: '#E4CFF5', fontSize: 11, marginTop: 4 },
+  heroButton: { alignSelf: 'flex-start', marginTop: 14, backgroundColor: C.gold, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  heroButtonText: { color: '#1A0B20', fontWeight: '900', fontSize: 9, letterSpacing: 0.5 },
+  heroCrown: { position: 'absolute', right: 14, top: 47, transform: [{ rotate: '-10deg' }], opacity: 0.95 },
+  heroBottom: { position: 'absolute', right: 13, bottom: 12, color: '#E2B8FF', fontSize: 7, letterSpacing: 0.7 },
+  notice: { minHeight: 43, borderRadius: 22, borderWidth: 1, borderColor: C.line, backgroundColor: '#160C22', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 8, marginBottom: 14 },
+  noticeText: { color: C.white, fontSize: 9, flex: 1 },
+  shortcuts: { flexDirection: 'row', justifyContent: 'space-between', gap: 6, marginBottom: 20 },
+  shortcut: { flex: 1, minHeight: 83, backgroundColor: C.panel, borderRadius: 15, borderWidth: 1, borderColor: '#43205C', alignItems: 'center', justifyContent: 'center', paddingTop: 9, paddingBottom: 7 },
+  shortcutLabel: { color: C.white, fontWeight: '800', fontSize: 9, marginTop: 6 },
+  hot: { position: 'absolute', top: -6, right: -3, backgroundColor: '#F02D52', borderRadius: 8, paddingHorizontal: 5, paddingVertical: 2 },
+  hotText: { color: '#FFF', fontSize: 7, fontWeight: '900' },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  sectionTitle: { color: C.white, fontSize: 16, fontWeight: '900' },
+  seeAll: { color: C.gold, fontWeight: '800', fontSize: 10 },
+  roomRow: { gap: 10, paddingBottom: 18 },
+  roomCard: { width: 176, backgroundColor: '#140B1D', borderRadius: 17, borderWidth: 1, borderColor: '#8E22C9', padding: 8 },
+  roomArt: { height: 112, borderRadius: 12, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  livePill: { position: 'absolute', top: 7, left: 7, backgroundColor: '#F12A7C', borderRadius: 9, paddingHorizontal: 7, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  liveDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#FFF' },
+  liveText: { color: '#FFF', fontSize: 8, fontWeight: '900' },
+  listenerPill: { position: 'absolute', right: 7, bottom: 7, backgroundColor: '#100A18', borderRadius: 10, paddingHorizontal: 7, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  listenerText: { color: '#FFF', fontSize: 9, fontWeight: '800' },
+  roomTitle: { color: C.white, fontSize: 12, fontWeight: '900', marginTop: 8 },
+  roomSub: { color: C.muted, fontSize: 9, marginTop: 3 },
+  join: { alignSelf: 'flex-end', marginTop: 7, backgroundColor: C.purple2, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 3 },
+  joinText: { color: '#FFF', fontSize: 9, fontWeight: '900' },
+  games: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  gameCard: { flex: 1, minHeight: 88, borderRadius: 13, borderWidth: 1, borderColor: '#70418B', alignItems: 'center', justifyContent: 'center', paddingVertical: 9 },
+  gameName: { color: '#FFF1A8', fontWeight: '900', fontSize: 10, marginTop: 6 },
+  gameSub: { color: '#FFF', fontSize: 8, marginTop: 1 },
+  bottomNav: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 76, backgroundColor: '#100A18', borderTopWidth: 1, borderColor: '#45205D', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingBottom: 8 },
+  navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  navText: { color: C.muted, fontSize: 9, fontWeight: '700' },
+  micButton: { width: 58, height: 58, borderRadius: 29, backgroundColor: C.purple, borderWidth: 3, borderColor: '#D58AFF', alignItems: 'center', justifyContent: 'center', marginTop: -25, shadowColor: C.purple, shadowOpacity: 0.75, shadowRadius: 12, elevation: 12 },
+});

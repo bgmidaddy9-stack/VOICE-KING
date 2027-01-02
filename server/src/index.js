@@ -744,6 +744,148 @@ app.post('/api/owner/moderation/unban', auth, async (req,res) => {
   finally { client.release(); }
 });
 
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const publicUserSelect = `SELECT u.id,p.display_name,p.avatar_url,p.bio
+  FROM app_users u LEFT JOIN user_profiles p ON p.user_id=u.id
+  WHERE u.id=$1 AND u.status='active'`;
+
+// Social discovery: only active accounts, never expose email addresses.
+app.get('/api/social/users', auth, requireAppUser, async (req,res) => {
+  const q=String(req.query.q||'').trim().slice(0,60);
+  if (q.length<2) return res.json({users:[]});
+  try {
+    const r=await pool.query(`SELECT u.id,COALESCE(NULLIF(p.display_name,''),'VOICE KING MEMBER') AS display_name,p.avatar_url
+      FROM app_users u LEFT JOIN user_profiles p ON p.user_id=u.id
+      WHERE u.status='active' AND u.id<>$1
+        AND (COALESCE(p.display_name,'') ILIKE '%'||$2||'%' OR u.email ILIKE '%'||$2||'%')
+      ORDER BY p.display_name NULLS LAST LIMIT 25`,[req.appUser.id,q]);
+    res.set('Cache-Control','no-store').json({users:r.rows});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to search members'}); }
+});
+
+app.get('/api/friends', auth, requireAppUser, async (req,res) => {
+  try {
+    const r=await pool.query(`SELECT u.id,COALESCE(NULLIF(p.display_name,''),'VOICE KING MEMBER') AS display_name,p.avatar_url,f.created_at
+      FROM friendships f JOIN app_users u ON u.id=CASE WHEN f.user_low=$1 THEN f.user_high ELSE f.user_low END
+      LEFT JOIN user_profiles p ON p.user_id=u.id
+      WHERE (f.user_low=$1 OR f.user_high=$1) AND u.status='active'
+      ORDER BY f.created_at DESC`,[req.appUser.id]);
+    res.set('Cache-Control','no-store').json({friends:r.rows});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to load friends'}); }
+});
+
+app.get('/api/friends/requests', auth, requireAppUser, async (req,res) => {
+  try {
+    const r=await pool.query(`SELECT fr.id,fr.requester_id,fr.recipient_id,fr.created_at,
+      COALESCE(NULLIF(p.display_name,''),'VOICE KING MEMBER') AS display_name,p.avatar_url,
+      CASE WHEN fr.recipient_id=$1 THEN 'incoming' ELSE 'outgoing' END AS direction
+      FROM friend_requests fr JOIN app_users u ON u.id=CASE WHEN fr.recipient_id=$1 THEN fr.requester_id ELSE fr.recipient_id END
+      LEFT JOIN user_profiles p ON p.user_id=u.id
+      WHERE (fr.recipient_id=$1 OR fr.requester_id=$1) AND fr.status='pending' AND u.status='active'
+      ORDER BY fr.created_at DESC LIMIT 100`,[req.appUser.id]);
+    res.set('Cache-Control','no-store').json({requests:r.rows});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to load friend requests'}); }
+});
+
+app.post('/api/friends/requests', auth, requireAppUser, async (req,res) => {
+  const target=String(req.body?.user_id||'');
+  if (!uuidPattern.test(target) || target===req.appUser.id) return res.status(400).json({error:'Valid other user_id required'});
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const exists=await client.query("SELECT id FROM app_users WHERE id=$1 AND status='active' FOR SHARE",[target]);
+    if (!exists.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({error:'Member not found'}); }
+    const low=[req.appUser.id,target].sort()[0], high=[req.appUser.id,target].sort()[1];
+    const already=await client.query('SELECT 1 FROM friendships WHERE user_low=$1 AND user_high=$2',[low,high]);
+    if (already.rowCount) { await client.query('ROLLBACK'); return res.status(409).json({error:'Already friends'}); }
+    const reverse=await client.query("SELECT id FROM friend_requests WHERE requester_id=$1 AND recipient_id=$2 AND status='pending' FOR UPDATE",[target,req.appUser.id]);
+    if (reverse.rowCount) { await client.query('ROLLBACK'); return res.status(409).json({error:'This member already sent you a request; accept it instead',request_id:reverse.rows[0].id}); }
+    const created=await client.query(`INSERT INTO friend_requests(requester_id,recipient_id,status)
+      VALUES($1,$2,'pending') ON CONFLICT(requester_id,recipient_id) DO UPDATE SET status='pending',created_at=now()
+      RETURNING id,status,created_at`,[req.appUser.id,target]);
+    await client.query('COMMIT'); res.status(201).json({request:created.rows[0]});
+  } catch(e) { await client.query('ROLLBACK').catch(()=>{}); console.error(e); res.status(500).json({error:'Unable to send friend request'}); }
+  finally { client.release(); }
+});
+
+app.post('/api/friends/requests/:id/respond', auth, requireAppUser, async (req,res) => {
+  if (!uuidPattern.test(req.params.id)) return res.status(400).json({error:'Invalid request ID'});
+  const action=req.body?.action;
+  if (!['accept','reject'].includes(action)) return res.status(400).json({error:'Action must be accept or reject'});
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const r=await client.query("SELECT * FROM friend_requests WHERE id=$1 AND recipient_id=$2 AND status='pending' FOR UPDATE",[req.params.id,req.appUser.id]);
+    if (!r.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({error:'Pending request not found'}); }
+    const fr=r.rows[0];
+    if (action==='accept') {
+      const low=[fr.requester_id,fr.recipient_id].sort()[0], high=[fr.requester_id,fr.recipient_id].sort()[1];
+      await client.query('INSERT INTO friendships(user_low,user_high) VALUES($1,$2) ON CONFLICT DO NOTHING',[low,high]);
+    }
+    await client.query("UPDATE friend_requests SET status=$1,responded_at=now() WHERE id=$2",[action==='accept'?'accepted':'rejected',fr.id]);
+    await client.query('COMMIT'); res.json({status:action==='accept'?'friends':'rejected'});
+  } catch(e) { await client.query('ROLLBACK').catch(()=>{}); console.error(e); res.status(500).json({error:'Unable to respond to request'}); }
+  finally { client.release(); }
+});
+
+app.delete('/api/friends/:userId', auth, requireAppUser, async (req,res) => {
+  const target=req.params.userId;
+  if (!uuidPattern.test(target) || target===req.appUser.id) return res.status(400).json({error:'Valid friend user ID required'});
+  const ids=[req.appUser.id,target].sort();
+  try {
+    const r=await pool.query('DELETE FROM friendships WHERE user_low=$1 AND user_high=$2 RETURNING user_low',[ids[0],ids[1]]);
+    if (!r.rowCount) return res.status(404).json({error:'Friendship not found'});
+    res.json({status:'removed'});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to remove friend'}); }
+});
+
+app.get('/api/messages/:userId', auth, requireAppUser, async (req,res) => {
+  const other=req.params.userId;
+  if (!uuidPattern.test(other) || other===req.appUser.id) return res.status(400).json({error:'Valid conversation user ID required'});
+  const before=req.query.before?new Date(String(req.query.before)):null;
+  if (before && Number.isNaN(before.getTime())) return res.status(400).json({error:'Invalid before timestamp'});
+  try {
+    const friend=await pool.query('SELECT 1 FROM friendships WHERE user_low=$1 AND user_high=$2',[...[req.appUser.id,other].sort()]);
+    if (!friend.rowCount) return res.status(403).json({error:'You can message friends only'});
+    const r=await pool.query(`SELECT id,sender_id,recipient_id,body,created_at,read_at FROM direct_messages
+      WHERE ((sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1))
+        AND ($3::timestamptz IS NULL OR created_at<$3)
+      ORDER BY created_at DESC LIMIT 50`,[req.appUser.id,other,before]);
+    await pool.query('UPDATE direct_messages SET read_at=now() WHERE sender_id=$1 AND recipient_id=$2 AND read_at IS NULL',[other,req.appUser.id]);
+    res.set('Cache-Control','no-store').json({messages:r.rows.reverse()});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to load conversation'}); }
+});
+
+app.post('/api/messages/:userId', auth, requireAppUser, async (req,res) => {
+  const other=req.params.userId, body=String(req.body?.body||'').trim();
+  if (!uuidPattern.test(other) || other===req.appUser.id) return res.status(400).json({error:'Valid recipient user ID required'});
+  if (!body || body.length>2000) return res.status(400).json({error:'Message must contain 1 to 2000 characters'});
+  try {
+    const friend=await pool.query('SELECT 1 FROM friendships WHERE user_low=$1 AND user_high=$2',[...[req.appUser.id,other].sort()]);
+    if (!friend.rowCount) return res.status(403).json({error:'You can message friends only'});
+    const target=await pool.query("SELECT 1 FROM app_users WHERE id=$1 AND status='active'",[other]);
+    if (!target.rowCount) return res.status(404).json({error:'Recipient not found'});
+    const r=await pool.query('INSERT INTO direct_messages(sender_id,recipient_id,body) VALUES($1,$2,$3) RETURNING id,sender_id,recipient_id,body,created_at,read_at',[req.appUser.id,other,body]);
+    res.status(201).json({message:r.rows[0]});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to send message'}); }
+});
+
+app.get('/api/messages', auth, requireAppUser, async (req,res) => {
+  try {
+    const r=await pool.query(`SELECT DISTINCT ON (peer.id) peer.id,
+      COALESCE(NULLIF(p.display_name,''),'VOICE KING MEMBER') AS display_name,p.avatar_url,
+      m.body AS last_message,m.created_at,
+      (SELECT COUNT(*)::int FROM direct_messages unread WHERE unread.sender_id=peer.id AND unread.recipient_id=$1 AND unread.read_at IS NULL) AS unread_count
+      FROM direct_messages m
+      JOIN app_users peer ON peer.id=CASE WHEN m.sender_id=$1 THEN m.recipient_id ELSE m.sender_id END
+      LEFT JOIN user_profiles p ON p.user_id=peer.id
+      WHERE (m.sender_id=$1 OR m.recipient_id=$1) AND peer.status='active'
+      ORDER BY peer.id,m.created_at DESC`,[req.appUser.id]);
+    res.set('Cache-Control','no-store').json({conversations:r.rows});
+  } catch(e) { console.error(e); res.status(500).json({error:'Unable to load conversations'}); }
+});
+
 const port = Number(process.env.PORT || 3000);
 pool.query(`CREATE TABLE IF NOT EXISTS public.user_bans (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

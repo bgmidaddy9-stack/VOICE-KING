@@ -938,18 +938,22 @@ app.post('/api/internal/leaderboard/score', async (req,res) => {
   if (!validHexSignature(expected,received)) return res.status(401).json({error:'Invalid game event signature'});
   if (!uuidPattern.test(userId)||!uuidPattern.test(eventId)||! /^[a-z0-9_-]{2,40}$/i.test(game)||!Number.isSafeInteger(points)||points<1||points>10000||!Number.isFinite(Date.parse(occurredAt))||Math.abs(Date.now()-Date.parse(occurredAt))>5*60*1000)
     return res.status(400).json({error:'Invalid score event'});
+  const client=await pool.connect();
   try {
-    const active=await pool.query("SELECT 1 FROM app_users WHERE id=$1 AND status='active'",[userId]);
-    if (!active.rowCount) return res.status(404).json({error:'Active player not found'});
+    await client.query('BEGIN');
+    const active=await client.query("SELECT 1 FROM app_users WHERE id=$1 AND status='active' FOR SHARE",[userId]);
+    if (!active.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({error:'Active player not found'}); }
     const week=weekStartUtc(new Date(occurredAt));
-    const inserted=await pool.query(`INSERT INTO leaderboard_score_events(event_id,user_id,game,points,occurred_at,week_start)
+    const inserted=await client.query(`INSERT INTO leaderboard_score_events(event_id,user_id,game,points,occurred_at,week_start)
       VALUES($1,$2,$3,$4,$5,$6::date) ON CONFLICT(event_id) DO NOTHING RETURNING event_id`,[eventId,userId,game,points,occurredAt,week]);
-    if (!inserted.rowCount) return res.json({status:'duplicate_event'});
-    await pool.query(`INSERT INTO leaderboard_weekly_points(user_id,week_start,points)
+    if (!inserted.rowCount) { await client.query('COMMIT'); return res.json({status:'duplicate_event'}); }
+    await client.query(`INSERT INTO leaderboard_weekly_points(user_id,week_start,points)
       VALUES($1,$2::date,$3) ON CONFLICT(user_id,week_start) DO UPDATE
       SET points=leaderboard_weekly_points.points+EXCLUDED.points,updated_at=now()`,[userId,week,points]);
+    await client.query('COMMIT');
     res.status(201).json({status:'recorded',weekStart:week});
-  } catch(e) { console.error('Leaderboard score write failed:',e.message); res.status(500).json({error:'Unable to record score'}); }
+  } catch(e) { await client.query('ROLLBACK').catch(()=>{}); console.error('Leaderboard score write failed:',e.message); res.status(500).json({error:'Unable to record score'}); }
+  finally { client.release(); }
 });
 
 app.post('/api/owner/leaderboard/settle', auth, async (req,res) => {
@@ -962,6 +966,10 @@ app.post('/api/owner/leaderboard/settle', auth, async (req,res) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(week)) { await client.query('ROLLBACK'); return res.status(400).json({error:'Invalid weekStart'}); }
     const cfg=await client.query("SELECT value FROM pricing_settings WHERE setting_key='royal_champions_rewards' LIMIT 1");
     const rewards=Array.isArray(cfg.rows[0]?.value)?cfg.rows[0].value:[];
+    if (rewards.length<5 || rewards.slice(0,5).some(r=>!Number.isSafeInteger(Number(r?.coins))||Number(r.coins)<0||Number(r.coins)>1000000)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({error:'Configure valid Coin rewards for all five ranks before settlement'});
+    }
     const top=await client.query(`SELECT p.user_id,p.points FROM leaderboard_weekly_points p
       WHERE p.week_start=$1::date AND p.points>0 ORDER BY p.points DESC,p.updated_at ASC,p.user_id ASC LIMIT 5 FOR UPDATE`,[week]);
     const paid=[];
@@ -974,7 +982,7 @@ app.post('/api/owner/leaderboard/settle', auth, async (req,res) => {
       if(!payout.rowCount) continue;
       if(coins>0){
         await client.query('INSERT INTO wallets(user_id,coin_balance) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET coin_balance=wallets.coin_balance+EXCLUDED.coin_balance,updated_at=now()',[entry.user_id,coins]);
-        await client.query("INSERT INTO coin_transactions(user_id,amount,transaction_type,reference_id,idempotency_key,metadata) VALUES($1,$2,'bonus',$3,$4,$5::jsonb)",[entry.user_id,coins,payout.rows[0].id,'royal-champions:'+week+':'+(i+1),JSON.stringify({week_start:week,rank:i+1,points:entry.points})]);
+        await client.query("INSERT INTO coin_transactions(user_id,amount,transaction_type,reference_id,idempotency_key,metadata) VALUES($1,$2,'reward',$3,$4,$5::jsonb)",[entry.user_id,coins,payout.rows[0].id,'royal-champions:'+week+':'+(i+1),JSON.stringify({week_start:week,rank:i+1,points:entry.points})]);
       }
       paid.push({rank:i+1,userId:entry.user_id,points:entry.points,coins});
     }
